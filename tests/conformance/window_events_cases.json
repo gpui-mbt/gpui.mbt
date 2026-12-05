@@ -1,0 +1,92 @@
+[
+ {
+  "id": "test_display_tracking",
+  "upstream_test": "test:crates/gpui/src/window.rs::test_display_tracking",
+  "op": "display_tracking",
+  "expected": {
+   "first": [
+    120
+   ],
+   "unchanged": 1,
+   "same_move": 1,
+   "notifications": [
+    [
+     2,
+     120
+    ],
+    [
+     2,
+     144
+    ]
+   ],
+   "events": [
+    "added:2",
+    "changed:2",
+    "changed:1",
+    "removed:1"
+   ]
+  }
+ },
+ {
+  "id": "test_window_opened_from_bounds_observer_uses_new_bounds",
+  "upstream_test": "test:crates/gpui/src/window.rs::test_window_opened_from_bounds_observer_uses_new_bounds",
+  "op": "bounds_observer",
+  "expected": {
+   "opened": [
+    400,
+    300
+   ]
+  }
+ },
+ {
+  "id": "test_native_close_defers_app_access",
+  "upstream_test": "test:crates/gpui/src/window.rs::test_native_close_defers_app_access",
+  "op": "native_close",
+  "expected": {
+   "before": true,
+   "after": false
+  }
+ },
+ {
+  "id": "test_drag_cursor_applies_before_next_paint",
+  "upstream_test": "test:crates/gpui/src/window.rs::test_drag_cursor_applies_before_next_paint",
+  "op": "drag_cursor",
+  "expected": {
+   "during": "ResizeColumn",
+   "after": "IBeam"
+  }
+ },
+ {
+  "id": "test_standalone_modifier_sequence_dispatches_before_timeout",
+  "upstream_test": "test:crates/gpui/src/window.rs::test_standalone_modifier_sequence_dispatches_before_timeout",
+  "op": "standalone_modifier_dispatch",
+  "expected": {
+   "first_pending": true,
+   "at_500": true,
+   "after_second": [
+    false,
+    1
+   ],
+   "final": [
+    false,
+    1
+   ]
+  }
+ },
+ {
+  "id": "test_standalone_modifier_sequence_timeout_and_recovery",
+  "upstream_test": "test:crates/gpui/src/window.rs::test_standalone_modifier_sequence_timeout_and_recovery",
+  "op": "standalone_modifier_timeout",
+  "expected": {
+   "after_timeout": [
+    false,
+    0
+   ],
+   "second_pending": true,
+   "final": [
+    false,
+    1
+   ]
+  }
+ }
+]

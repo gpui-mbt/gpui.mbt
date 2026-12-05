@@ -245,6 +245,8 @@ fn main {
     run_frame_loop(rows)
   } else if family == "window-state" {
     run_window_state(rows)
+  } else if family == "window-events" {
+    run_window_events(rows)
   } else {
     let results : Map[String, Json] = Map([])
     for row in rows {
