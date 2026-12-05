@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -155,6 +156,13 @@ fi
         fixture = self.root / "fixture"
         fixture.mkdir()
         module = consumer.prepare_fixture(fixture)
+        root_mod = (ROOT / "moon.mod").read_text()
+        version_match = re.search(r'(?m)^version\s*=\s*"([^"]+)"', root_mod)
+        self.assertIsNotNone(version_match)
+        assert version_match is not None
+        consumer_mod = (module / "moon.mod").read_text()
+        self.assertIn(f'"f4ah6o/gpui@{version_match.group(1)}"', consumer_mod)
+        self.assertNotIn("0.9.0", consumer_mod)
         self.assertIn("f4ah6o/gpui/platform/macos_app", (module / "moon.pkg").read_text())
         self.assertIn("require_grayscale_raster().unwrap()", (module / "main.mbt").read_text())
         self.assertEqual(

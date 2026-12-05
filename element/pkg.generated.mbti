@@ -283,6 +283,7 @@ pub struct ElementTree {
 pub fn ElementTree::clear_focus(Self) -> Self
 pub fn ElementTree::dispatch_input(Self, @primitives.InputEvent) -> DispatchPlan
 pub fn ElementTree::dispatch_input_with(Self, @primitives.InputEvent, (DispatchContext, @primitives.InputEvent) -> Result[Unit, ElementError]) -> Result[DispatchOutcome, ElementError]
+pub fn ElementTree::dispatch_key_action(Self, Keymap, @primitives.InputEvent, Map[UInt64, String]) -> (DispatchPlan, KeyMatch)
 pub fn ElementTree::dispatch_pointer(Self, @primitives.Point) -> DispatchPlan
 pub fn ElementTree::dispatch_pointer_with(Self, @primitives.Point, (DispatchContext) -> Result[Unit, ElementError]) -> Result[DispatchOutcome, ElementError]
 pub fn ElementTree::focus_next(Self) -> Result[Self, ElementError]
@@ -410,6 +411,70 @@ pub fn InputModality::after_input(Self, @primitives.InputEvent) -> Self
 pub fn InputModality::allows_hover(Self) -> Bool
 pub fn InputModality::equal(Self, Self) -> Bool
 pub fn InputModality::not_equal(Self, Self) -> Bool
+
+pub struct KeyBinding {
+  context : String?
+  action_id : String
+  priority : Int32
+  allow_repeat : Bool
+  // private fields
+}
+pub fn KeyBinding::action_id(Self) -> String
+pub fn KeyBinding::allow_repeat(Self) -> Bool
+pub fn KeyBinding::context(Self) -> String?
+pub fn KeyBinding::priority(Self) -> Int32
+pub fn KeyBinding::strokes(Self) -> Array[Keystroke]
+
+pub struct KeyChordMatcher {
+  // private fields
+}
+pub fn KeyChordMatcher::clear(Self) -> Self
+pub fn KeyChordMatcher::new() -> Self
+pub fn KeyChordMatcher::pending_strokes(Self) -> Array[Keystroke]
+pub fn KeyChordMatcher::step(Self, Keymap, Keystroke, Array[String], repeat? : Bool) -> (Self, KeyMatch)
+
+#derive(Eq)
+pub(all) enum KeyMatch {
+  Matched(String)
+  Pending
+  Unmatched
+}
+pub fn KeyMatch::equal(Self, Self) -> Bool
+pub fn KeyMatch::not_equal(Self, Self) -> Bool
+
+pub struct Keymap {
+  // private fields
+}
+pub fn Keymap::bind(Self, Keystroke, String, context? : String, priority? : Int32, allow_repeat? : Bool) -> Result[Self, KeymapError]
+pub fn Keymap::bind_chord(Self, Array[Keystroke], String, context? : String, priority? : Int32) -> Result[Self, KeymapError]
+pub fn Keymap::bindings(Self) -> Array[KeyBinding]
+pub fn Keymap::match_input(Self, @primitives.InputEvent, Array[String]) -> KeyMatch
+pub fn Keymap::new() -> Self
+pub fn Keymap::resolve(Self, Keystroke, Array[String], repeat? : Bool) -> KeyMatch
+
+#derive(Eq)
+pub(all) enum KeymapError {
+  EmptyActionId
+  ActionIdTooLong
+  EmptyContext
+  ContextTooLong
+  EmptyChord
+  ChordTooLong
+  BindingLimitExceeded
+}
+pub fn KeymapError::equal(Self, Self) -> Bool
+pub fn KeymapError::not_equal(Self, Self) -> Bool
+
+#derive(Eq)
+pub struct Keystroke {
+  key : @primitives.Key
+  modifiers : @primitives.Modifiers
+}
+pub fn Keystroke::equal(Self, Self) -> Bool
+pub fn Keystroke::key(Self) -> @primitives.Key
+pub fn Keystroke::modifiers(Self) -> @primitives.Modifiers
+pub fn Keystroke::new(@primitives.Key, @primitives.Modifiers) -> Self
+pub fn Keystroke::not_equal(Self, Self) -> Bool
 
 pub struct OutsideDispatchOutcome {
   // private fields

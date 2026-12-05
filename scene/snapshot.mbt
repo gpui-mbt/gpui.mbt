@@ -327,14 +327,16 @@ pub fn SceneSnapshot::new(
 ) -> Result[SceneSnapshot, SnapshotError] {
   if !snapshot_finite(scale) || scale <= 0.0 {
     Err(InvalidScale)
-  } else if snapshot_has_duplicate_clip_ids(clip_chains) {
-    Err(DuplicateClipChain)
   } else {
+    let chain_set = match build_clip_chain_set(clip_chains) {
+      Err(error) => return Err(error)
+      Ok(value) => value
+    }
     match validate_image_resources(resources, items) {
       Err(error) => return Err(InvalidImage(error))
       Ok(_) => ()
     }
-    match snapshot_validate_items(items, clip_chains) {
+    match snapshot_validate_items(items, chain_set) {
       Err(error) => Err(error)
       Ok(_) =>
         Ok({
@@ -352,7 +354,7 @@ pub fn SceneSnapshot::new(
 ///|
 fn snapshot_validate_items(
   items : Array[SceneItem],
-  chains : Array[ClipChain],
+  chain_set : Map[Int32, Unit],
 ) -> Result[Unit, SnapshotError] {
   let mut failure : SnapshotError? = None
   let mut item_index = 0
@@ -389,7 +391,7 @@ fn snapshot_validate_items(
           match clip_chain_id {
             None => ()
             Some(id) =>
-              if !snapshot_has_clip_chain(id, chains) {
+              if !chain_set.contains(id) {
                 failure = Some(UnknownClipChain)
               }
           }
@@ -428,16 +430,17 @@ fn snapshot_transform_finite(transform : AffineTransform) -> Bool {
 }
 
 ///|
-fn snapshot_has_clip_chain(id : Int32, chains : Array[ClipChain]) -> Bool {
-  let mut found = false
-  let mut chain_index = 0
-  while chain_index < chains.length() && !found {
-    if chains[chain_index].id() == id {
-      found = true
+fn build_clip_chain_set(
+  chains : Array[ClipChain],
+) -> Result[Map[Int32, Unit], SnapshotError] {
+  let seen : Map[Int32, Unit] = Map([])
+  for chain in chains {
+    if seen.contains(chain.id()) {
+      return Err(DuplicateClipChain)
     }
-    chain_index += 1
+    seen.set(chain.id(), ())
   }
-  found
+  Ok(seen)
 }
 
 ///|
@@ -474,34 +477,36 @@ pub fn SceneSnapshot::items(self : SceneSnapshot) -> Array[SceneItem] {
 /// Canonical JSON for semantic scene fixtures. Field order is fixed, arrays
 /// preserve semantic order, and negative zero is normalized to zero.
 pub fn SceneSnapshot::canonical_json(self : SceneSnapshot) -> String {
-  let mut resources_json = ""
-  let mut index = 0
-  while index < self.resources.length() {
+  let builder = StringBuilder()
+  builder.write_string(
+    "{\"schema_version\":\{self.schema_version},\"viewport\":",
+  )
+  builder.write_string(snapshot_rect_json(self.viewport))
+  builder.write_string(",\"scale\":")
+  builder.write_string(snapshot_double(self.scale))
+  builder.write_string(",\"resources\":[")
+  for index = 0; index < self.resources.length(); index = index + 1 {
     if index > 0 {
-      resources_json = resources_json + ","
+      builder.write_string(",")
     }
-    resources_json = resources_json + image_resource_json(self.resources[index])
-    index += 1
+    builder.write_string(image_resource_json(self.resources[index]))
   }
-  let mut clips_json = ""
-  index = 0
-  while index < self.clip_chains.length() {
+  builder.write_string("],\"clip_chains\":[")
+  for index = 0; index < self.clip_chains.length(); index = index + 1 {
     if index > 0 {
-      clips_json = clips_json + ","
+      builder.write_string(",")
     }
-    clips_json = clips_json + snapshot_clip_chain_json(self.clip_chains[index])
-    index += 1
+    builder.write_string(snapshot_clip_chain_json(self.clip_chains[index]))
   }
-  let mut items_json = ""
-  index = 0
-  while index < self.items.length() {
+  builder.write_string("],\"items\":[")
+  for index = 0; index < self.items.length(); index = index + 1 {
     if index > 0 {
-      items_json = items_json + ","
+      builder.write_string(",")
     }
-    items_json = items_json + snapshot_item_json(self.items[index])
-    index += 1
+    builder.write_string(snapshot_item_json(self.items[index]))
   }
-  "{\"schema_version\":\{self.schema_version},\"viewport\":\{snapshot_rect_json(self.viewport)},\"scale\":\{snapshot_double(self.scale)},\"resources\":[\{resources_json}],\"clip_chains\":[\{clips_json}],\"items\":[\{items_json}]}"
+  builder.write_string("]}")
+  builder.to_string()
 }
 
 ///|
@@ -805,23 +810,6 @@ fn snapshot_text_json(text : String) -> String {
   }
   builder.write_string("\"")
   builder.to_string()
-}
-
-///|
-fn snapshot_has_duplicate_clip_ids(chains : Array[ClipChain]) -> Bool {
-  let mut outer = 0
-  let mut duplicate = false
-  while outer < chains.length() && !duplicate {
-    let mut inner = outer + 1
-    while inner < chains.length() && !duplicate {
-      if chains[outer].id() == chains[inner].id() {
-        duplicate = true
-      }
-      inner += 1
-    }
-    outer += 1
-  }
-  duplicate
 }
 
 ///|

@@ -18,15 +18,21 @@ priv struct AppInner {
   mut draining : Bool
   mut current_task : Task?
   entities : Array[EntityControl]
+  entity_slots : Map[UInt64, Int32]
+  mut live_entity_count : Int32
   timers : Array[ScheduledTask]
   work_queue : Array[WorkItem]
+  mut work_head : Int32
+  mut cancelled_work : Int32
+  mut cancelled_timers : Int32
+  mut next_timer_deadline : UInt64?
   diagnostics : @diagnostics.DiagnosticSink
 }
 
 ///|
 priv struct EntityControl {
   id : EntityId
-  release : () -> Unit
+  mut release : (() -> Unit)?
 }
 
 ///|
@@ -77,8 +83,14 @@ pub fn App::new() -> Result[App, @diagnostics.FrameworkError] {
               draining: false,
               current_task: None,
               entities: [],
+              entity_slots: Map([]),
+              live_entity_count: 0,
               timers: [],
               work_queue: [],
+              work_head: 0,
+              cancelled_work: 0,
+              cancelled_timers: 0,
+              next_timer_deadline: None,
               diagnostics,
             }),
           })
@@ -148,8 +160,7 @@ pub fn App::request_stop(
     Stopping | Stopped => Ok(())
     Failed => {
       self.inner.val.lifecycle = Stopped
-      self.inner.val.entities.clear()
-      self.inner.val.timers.clear()
+      self.clear_runtime_storage()
       Ok(())
     }
   }
@@ -222,17 +233,52 @@ fn App::enqueue_update(self : App, callback : () -> Unit) -> Unit {
 ///|
 fn App::release_all_entities(self : App) -> Unit {
   for control in self.inner.val.entities {
-    (control.release)()
+    match control.release {
+      Some(release) => release()
+      None => ()
+    }
   }
 }
 
 ///|
+fn App::compact_entities_if_needed(self : App) -> Unit {
+  let entities = self.inner.val.entities
+  if entities.length() >= 64 &&
+    self.inner.val.live_entity_count * 2 <= entities.length() {
+    let kept : Array[EntityControl] = []
+    self.inner.val.entity_slots.clear()
+    for control in entities {
+      if control.release is Some(_) {
+        let slot = kept.length()
+        kept.push(control)
+        self.inner.val.entity_slots.set(control.id.value(), slot)
+      }
+    }
+    entities.clear()
+    for control in kept {
+      entities.push(control)
+    }
+  }
+}
+
+///|
+fn App::clear_runtime_storage(self : App) -> Unit {
+  self.inner.val.entities.clear()
+  self.inner.val.entity_slots.clear()
+  self.inner.val.live_entity_count = 0
+  self.inner.val.timers.clear()
+  self.inner.val.work_queue.clear()
+  self.inner.val.work_head = 0
+  self.inner.val.cancelled_work = 0
+  self.inner.val.cancelled_timers = 0
+  self.inner.val.next_timer_deadline = None
+}
+
+///|
 fn App::finish_stop_if_drained(self : App) -> Unit {
-  if self.inner.val.lifecycle is Stopping &&
-    self.inner.val.work_queue.is_empty() {
+  if self.inner.val.lifecycle is Stopping && !self.has_live_work() {
     self.inner.val.lifecycle = Stopped
-    self.inner.val.entities.clear()
-    self.inner.val.timers.clear()
+    self.clear_runtime_storage()
   }
 }
 

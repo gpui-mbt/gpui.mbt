@@ -754,6 +754,7 @@ pub fn FocusScopeSession::adopt_tree(
   }
   let adopted : ElementTree = {
     nodes: copy_nodes(tree.nodes),
+    index_by_id: tree.index_by_id,
     physical_viewport: tree.physical_viewport,
     focused: None,
     lineage: state.tree.lineage,

@@ -106,10 +106,25 @@ CoreText framework-link hook can run. Moon compiles the script to WebAssembly
 and runs it with the bundled `moonrun`; no Python or Node interpreter is
 involved.
 
+## Multi-Window Orchestration and Renderer Recovery
+
+`app/` now provides portable foundations for multi-window event/present routing
+and bounded surface/device loss recovery on top of `@platform.Backend`:
+
+- **Multi-window loop** ([app/multi_window.mbt](../app/multi_window.mbt)):
+  `run_windows(backend, windows, ...)` tracks independent per-window metrics,
+  sequences, close/exit outcomes, and present cadence (`MultiWindowOutcome`),
+  tested against multi-window state in [platform/testing/scripted_backend.mbt](../platform/testing/scripted_backend.mbt).
+- **Renderer recovery** ([app/recovery.mbt](../app/recovery.mbt)):
+  `RendererRecovery` (`Ready` -> `Recovering` -> `Ready` / `Unavailable`) and
+  `RecoveryConfig` coalesce duplicate `SurfaceLost` / `DeviceLost` losses,
+  enforce bounded retry backoff and deadlines (`RecoveryStep`), and drive
+  `run_window_with_recovery(...)` without dropping non-renderer window events.
+
 ## Limits
 
-This packet does not add committed text input or IME, a native menu bar, a
-general accessibility tree, multi-window orchestration, or renderer recovery.
-Those require separate native transport and evidence packets. The macOS demo
-uses an application-level printable-key adapter and the existing bounded Button
-accessibility binding; it does not claim a macOS support tier.
+Native multi-window host transports, GPU surface recreation hooks, committed
+text input / live IME, a native menu bar, and a general native accessibility
+tree still require separate platform transport and evidence packets. The macOS
+demo uses an application-level printable-key adapter and the existing bounded
+Button accessibility binding; it does not claim a macOS support tier.

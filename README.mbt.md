@@ -185,9 +185,10 @@ Subscriptions are explicitly canceled with `unsubscribe`. Deterministic timer te
 
 ## Documentation
 
-- [Documentation index (all 61 docs)](docs/README.md)
+- [Documentation index (all 64 docs)](docs/README.md)
 - [Issue tracker index (milestones & backlog)](issues/README.md)
 - [Status, current limits, and roadmap](docs/status.md)
+- [Production-readiness gap register](docs/production-readiness-gaps.md)
 - [Product model](docs/product.md)
 - [Architecture and dependency boundaries](docs/architecture.md)
 - [Portable text value model](docs/text-model.md)

@@ -7,22 +7,46 @@ pub type ScriptedEvent = @platform.Event
 pub type ScriptedWindowId = @platform.WindowId
 
 ///|
+priv struct ScriptedWindowState {
+  mut width : Double
+  mut height : Double
+  mut scale : Double
+  mut next_sequence : Int64
+  presents : Array[@scene.SceneSnapshot]
+  mut destroy_calls : Int32
+  mut close_calls : Int32
+}
+
+///|
+fn ScriptedWindowState::new(
+  width : Double,
+  height : Double,
+  scale : Double,
+) -> ScriptedWindowState {
+  {
+    width,
+    height,
+    scale,
+    next_sequence: 1L,
+    presents: [],
+    destroy_calls: 0,
+    close_calls: 0,
+  }
+}
+
+///|
 /// Deterministic in-memory backend for application-runtime and backend tests.
 /// It owns no native resources and presents only copied scene snapshots.
 pub struct ScriptedBackend {
-  priv window : @platform.WindowId
-  priv mut width : Double
-  priv mut height : Double
-  priv mut scale : Double
+  priv primary_window : @platform.WindowId
+  priv windows : Map[Int64, ScriptedWindowState]
+  priv mut next_window_id : Int64
   priv events : Array[@platform.Event]
-  priv mut next_sequence : Int64
-  priv presents : Array[@scene.SceneSnapshot]
   priv mut stop_calls : Int32
-  priv mut destroy_calls : Int32
-  priv mut close_calls : Int32
   priv mut exit_calls : Int32
   priv mut wake_calls : Int32
   priv mut failure : @diagnostics.FrameworkError?
+  priv present_failures : Array[@diagnostics.FrameworkError]
   priv mut destroy_emits_destroyed : Bool
 }
 
@@ -41,20 +65,20 @@ pub fn ScriptedBackend::new(
     scale <= 0.0 {
     return Err(scripted_error("new", "invalid window metrics"))
   }
+  let primary_window = @platform.WindowId::new(1L)
+  let windows : Map[Int64, ScriptedWindowState] = Map([
+    (1L, ScriptedWindowState::new(width, height, scale)),
+  ])
   Ok({
-    window: @platform.WindowId::new(1L),
-    width,
-    height,
-    scale,
+    primary_window,
+    windows,
+    next_window_id: 2L,
     events: [],
-    next_sequence: 1,
-    presents: [],
     stop_calls: 0,
-    destroy_calls: 0,
-    close_calls: 0,
     exit_calls: 0,
     wake_calls: 0,
     failure: None,
+    present_failures: [],
     destroy_emits_destroyed: true,
   })
 }
@@ -79,34 +103,98 @@ fn scripted_error(
 }
 
 ///|
-pub fn ScriptedBackend::window(self : ScriptedBackend) -> ScriptedWindowId {
-  self.window
+fn ScriptedBackend::window_state(
+  self : ScriptedBackend,
+  window : @platform.WindowId,
+  operation : String,
+) -> Result[ScriptedWindowState, @diagnostics.FrameworkError] {
+  match self.windows.get(window.value()) {
+    Some(state) => Ok(state)
+    None => Err(scripted_error(operation, "unknown window"))
+  }
 }
 
 ///|
-/// Enqueue a copied event for the scripted window. Sequence numbers increase
-/// monotonically from one.
+pub fn ScriptedBackend::window(self : ScriptedBackend) -> ScriptedWindowId {
+  self.primary_window
+}
+
+///|
+/// Add another scripted window with independent metrics and sequence counter.
+pub fn ScriptedBackend::add_window(
+  self : ScriptedBackend,
+  width : Double,
+  height : Double,
+  scale : Double,
+) -> Result[ScriptedWindowId, @diagnostics.FrameworkError] {
+  if !scripted_finite(width) ||
+    !scripted_finite(height) ||
+    !scripted_finite(scale) ||
+    width <= 0.0 ||
+    height <= 0.0 ||
+    scale <= 0.0 {
+    return Err(scripted_error("add_window", "invalid window metrics"))
+  }
+  if self.next_window_id == 9223372036854775807L {
+    return Err(scripted_error("add_window", "window identity exhausted"))
+  }
+  let id = @platform.WindowId::new(self.next_window_id)
+  self.next_window_id += 1L
+  self.windows.set(id.value(), ScriptedWindowState::new(width, height, scale))
+  Ok(id)
+}
+
+///|
+/// Enqueue a copied event for the primary scripted window. Sequence numbers
+/// increase monotonically from one per window.
 pub fn ScriptedBackend::enqueue(
   self : ScriptedBackend,
+  kind : @platform.EventKind,
+  scale : Double,
+) -> Result[ScriptedEvent, @diagnostics.FrameworkError] {
+  self.enqueue_for(self.primary_window, kind, scale)
+}
+
+///|
+/// Enqueue a copied event for a specific scripted window.
+pub fn ScriptedBackend::enqueue_for(
+  self : ScriptedBackend,
+  window : ScriptedWindowId,
   kind : @platform.EventKind,
   scale : Double,
 ) -> Result[ScriptedEvent, @diagnostics.FrameworkError] {
   if !scripted_finite(scale) || scale <= 0.0 {
     return Err(scripted_error("enqueue", "invalid event scale"))
   }
-  if self.next_sequence == 9223372036854775807L {
+  let state = match self.window_state(window, "enqueue") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  if state.next_sequence == 9223372036854775807L {
     return Err(scripted_error("enqueue", "event sequence exhausted"))
   }
-  let event = @platform.Event::new(self.window, self.next_sequence, scale, kind)
-  self.next_sequence += 1L
+  let event = @platform.Event::new(window, state.next_sequence, scale, kind)
+  state.next_sequence += 1L
   self.events.push(event)
   Ok(event)
 }
 
 ///|
-/// Enqueue an event with an explicit sequence, for ordering-regression tests.
+/// Enqueue an event with an explicit sequence for the primary window.
 pub fn ScriptedBackend::enqueue_with_sequence(
   self : ScriptedBackend,
+  kind : @platform.EventKind,
+  scale : Double,
+  sequence : Int64,
+) -> Result[Unit, @diagnostics.FrameworkError] {
+  self.enqueue_with_sequence_for(self.primary_window, kind, scale, sequence)
+}
+
+///|
+/// Enqueue an event with an explicit sequence for a specific window.
+pub fn ScriptedBackend::enqueue_with_sequence_for(
+  self : ScriptedBackend,
+  window : ScriptedWindowId,
   kind : @platform.EventKind,
   scale : Double,
   sequence : Int64,
@@ -117,13 +205,28 @@ pub fn ScriptedBackend::enqueue_with_sequence(
     sequence >= 9223372036854775807L {
     return Err(scripted_error("enqueue_with_sequence", "invalid event"))
   }
-  self.events.push(@platform.Event::new(self.window, sequence, scale, kind))
+  match self.window_state(window, "enqueue_with_sequence") {
+    Err(error) => return Err(error)
+    Ok(_) => ()
+  }
+  self.events.push(@platform.Event::new(window, sequence, scale, kind))
   Ok(())
 }
 
 ///|
 pub fn ScriptedBackend::set_metrics(
   self : ScriptedBackend,
+  width : Double,
+  height : Double,
+  scale : Double,
+) -> Result[Unit, @diagnostics.FrameworkError] {
+  self.set_metrics_for(self.primary_window, width, height, scale)
+}
+
+///|
+pub fn ScriptedBackend::set_metrics_for(
+  self : ScriptedBackend,
+  window : ScriptedWindowId,
   width : Double,
   height : Double,
   scale : Double,
@@ -136,9 +239,13 @@ pub fn ScriptedBackend::set_metrics(
     scale <= 0.0 {
     return Err(scripted_error("set_metrics", "invalid window metrics"))
   }
-  self.width = width
-  self.height = height
-  self.scale = scale
+  let state = match self.window_state(window, "set_metrics") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  state.width = width
+  state.height = height
+  state.scale = scale
   Ok(())
 }
 
@@ -151,6 +258,15 @@ pub fn ScriptedBackend::fail_next_event(
 }
 
 ///|
+/// Inject a failure to be returned by the next `present` call (FIFO queue).
+pub fn ScriptedBackend::fail_next_present(
+  self : ScriptedBackend,
+  failure : @diagnostics.FrameworkError,
+) -> Unit {
+  self.present_failures.push(failure)
+}
+
+///|
 pub fn ScriptedBackend::set_destroy_emits_destroyed(
   self : ScriptedBackend,
   enabled : Bool,
@@ -160,36 +276,85 @@ pub fn ScriptedBackend::set_destroy_emits_destroyed(
 
 ///|
 pub fn ScriptedBackend::present_count(self : ScriptedBackend) -> Int32 {
-  self.presents.length()
+  self.present_count_for(self.primary_window)
+}
+
+///|
+pub fn ScriptedBackend::present_count_for(
+  self : ScriptedBackend,
+  window : ScriptedWindowId,
+) -> Int32 {
+  match self.windows.get(window.value()) {
+    Some(state) => state.presents.length()
+    None => 0
+  }
 }
 
 ///|
 pub fn ScriptedBackend::presents(
   self : ScriptedBackend,
 ) -> Array[@scene.SceneSnapshot] {
-  self.presents.copy()
+  self.presents_for(self.primary_window)
+}
+
+///|
+pub fn ScriptedBackend::presents_for(
+  self : ScriptedBackend,
+  window : ScriptedWindowId,
+) -> Array[@scene.SceneSnapshot] {
+  match self.windows.get(window.value()) {
+    Some(state) => state.presents.copy()
+    None => []
+  }
 }
 
 ///|
 pub fn ScriptedBackend::last_present(
   self : ScriptedBackend,
 ) -> @scene.SceneSnapshot? {
-  let count = self.presents.length()
-  if count == 0 {
-    None
-  } else {
-    Some(self.presents[count - 1])
+  self.last_present_for(self.primary_window)
+}
+
+///|
+pub fn ScriptedBackend::last_present_for(
+  self : ScriptedBackend,
+  window : ScriptedWindowId,
+) -> @scene.SceneSnapshot? {
+  match self.windows.get(window.value()) {
+    Some(state) => {
+      let count = state.presents.length()
+      if count == 0 {
+        None
+      } else {
+        Some(state.presents[count - 1])
+      }
+    }
+    None => None
   }
 }
 
 ///|
 pub fn ScriptedBackend::destroy_count(self : ScriptedBackend) -> Int32 {
-  self.destroy_calls
+  self.destroy_count_for(self.primary_window)
+}
+
+///|
+pub fn ScriptedBackend::destroy_count_for(
+  self : ScriptedBackend,
+  window : ScriptedWindowId,
+) -> Int32 {
+  match self.windows.get(window.value()) {
+    Some(state) => state.destroy_calls
+    None => 0
+  }
 }
 
 ///|
 pub fn ScriptedBackend::request_close_count(self : ScriptedBackend) -> Int32 {
-  self.close_calls
+  match self.windows.get(self.primary_window.value()) {
+    Some(state) => state.close_calls
+    None => 0
+  }
 }
 
 ///|
@@ -250,9 +415,14 @@ pub impl @platform.Backend for ScriptedBackend with fn create_window(
   height : Double,
 ) -> Result[ScriptedWindowId, @diagnostics.FrameworkError] {
   ignore(title)
-  match self.set_metrics(width, height, self.scale) {
+  let primary = match self.window_state(self.primary_window, "create_window") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  match
+    self.set_metrics_for(self.primary_window, width, height, primary.scale) {
     Err(error) => Err(error)
-    Ok(_) => Ok(self.window)
+    Ok(_) => Ok(self.primary_window)
   }
 }
 
@@ -262,8 +432,9 @@ pub impl @platform.Backend for ScriptedBackend with fn set_title(
   window : ScriptedWindowId,
   title : String,
 ) -> Result[Unit, @diagnostics.FrameworkError] {
-  if window != self.window {
-    return Err(scripted_error("set_title", "unknown window"))
+  match self.window_state(window, "set_title") {
+    Err(error) => return Err(error)
+    Ok(_) => ()
   }
   if title.length() == 0 {
     return Err(scripted_error("set_title", "empty title"))
@@ -278,10 +449,11 @@ pub impl @platform.Backend for ScriptedBackend with fn set_size(
   width : Double,
   height : Double,
 ) -> Result[Unit, @diagnostics.FrameworkError] {
-  if window != self.window {
-    return Err(scripted_error("set_size", "unknown window"))
+  let state = match self.window_state(window, "set_size") {
+    Ok(value) => value
+    Err(error) => return Err(error)
   }
-  self.set_metrics(width, height, self.scale)
+  self.set_metrics_for(window, width, height, state.scale)
 }
 
 ///|
@@ -289,10 +461,11 @@ pub impl @platform.Backend for ScriptedBackend with fn window_metrics(
   self,
   window : ScriptedWindowId,
 ) -> Result[(Double, Double, Double), @diagnostics.FrameworkError] {
-  if window != self.window {
-    return Err(scripted_error("window_metrics", "unknown window"))
+  let state = match self.window_state(window, "window_metrics") {
+    Ok(value) => value
+    Err(error) => return Err(error)
   }
-  Ok((self.width, self.height, self.scale))
+  Ok((state.width, state.height, state.scale))
 }
 
 ///|
@@ -321,10 +494,14 @@ pub impl @platform.Backend for ScriptedBackend with fn present(
   window : ScriptedWindowId,
   snapshot : @scene.SceneSnapshot,
 ) -> Result[Unit, @diagnostics.FrameworkError] {
-  if window != self.window {
-    return Err(scripted_error("present", "unknown window"))
+  let state = match self.window_state(window, "present") {
+    Ok(value) => value
+    Err(error) => return Err(error)
   }
-  self.presents.push(snapshot)
+  if self.present_failures.length() > 0 {
+    return Err(self.present_failures.remove(0))
+  }
+  state.presents.push(snapshot)
   Ok(())
 }
 
@@ -333,10 +510,11 @@ pub impl @platform.Backend for ScriptedBackend with fn request_close(
   self,
   window : ScriptedWindowId,
 ) -> Result[Unit, @diagnostics.FrameworkError] {
-  if window != self.window {
-    return Err(scripted_error("request_close", "unknown window"))
+  let state = match self.window_state(window, "request_close") {
+    Ok(value) => value
+    Err(error) => return Err(error)
   }
-  self.close_calls += 1
+  state.close_calls += 1
   Ok(())
 }
 
@@ -345,12 +523,13 @@ pub impl @platform.Backend for ScriptedBackend with fn destroy_window(
   self,
   window : ScriptedWindowId,
 ) -> Result[Unit, @diagnostics.FrameworkError] {
-  if window != self.window {
-    return Err(scripted_error("destroy_window", "unknown window"))
+  let state = match self.window_state(window, "destroy_window") {
+    Ok(value) => value
+    Err(error) => return Err(error)
   }
-  self.destroy_calls += 1
+  state.destroy_calls += 1
   if self.destroy_emits_destroyed {
-    let _ = self.enqueue(@platform.Destroyed, self.scale)
+    let _ = self.enqueue_for(window, @platform.Destroyed, state.scale)
   }
   Ok(())
 }
@@ -361,7 +540,11 @@ pub impl @platform.Backend for ScriptedBackend with fn wake(self) -> Result[
   @diagnostics.FrameworkError,
 ] {
   self.wake_calls += 1
-  let _ = self.enqueue(@platform.Wake, self.scale)
+  let state = match self.window_state(self.primary_window, "wake") {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let _ = self.enqueue_for(self.primary_window, @platform.Wake, state.scale)
   Ok(())
 }
 

@@ -1,0 +1,16 @@
+import {
+  "f4ah6o/gpui/core",
+  "f4ah6o/gpui/layout",
+  "f4ah6o/gpui/primitives",
+  "f4ah6o/gpui/scene",
+  "f4ah6o/gpui/text",
+  "moonbitlang/core/env",
+}
+
+supported_targets = "native"
+
+pkgtype(kind: "executable")
+
+options(
+  "native-stub": [ "clock.c" ],
+)

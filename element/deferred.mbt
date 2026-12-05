@@ -49,19 +49,30 @@ fn sort_deferred_groups(
 // paint sort: a child may paint before its parent, and equal child priorities
 // inherit discovery order from the sorted parent round.
 fn deferred_group_rounds(nodes : Array[ElementNode]) -> Array[Array[Int32]] {
+  let index_by_id : Map[UInt64, Int32] = Map([])
+  for index = 0; index < nodes.length(); index = index + 1 {
+    index_by_id.set(nodes[index].id, index)
+  }
   let first : Array[Int32] = []
+  let children_by_parent_group : Map[UInt64, Array[Int32]] = Map([])
   for index = 0; index < nodes.length(); index = index + 1 {
     let node = nodes[index]
     if node.deferred_group == Some(node.id) {
-      let mut parent_group : UInt64? = None
-      for parent in nodes {
-        if Some(parent.id) == node.parent {
-          parent_group = parent.deferred_group
-          break
-        }
+      let parent_group = match node.parent {
+        Some(parent_id) =>
+          match index_by_id.get(parent_id) {
+            Some(parent_index) => nodes[parent_index].deferred_group
+            None => None
+          }
+        None => None
       }
-      if parent_group is None {
-        first.push(index)
+      match parent_group {
+        None => first.push(index)
+        Some(group_id) =>
+          match children_by_parent_group.get(group_id) {
+            Some(list) => list.push(index)
+            None => children_by_parent_group.set(group_id, [index])
+          }
       }
     }
   }
@@ -73,17 +84,12 @@ fn deferred_group_rounds(nodes : Array[ElementNode]) -> Array[Array[Int32]] {
     let next : Array[Int32] = []
     for group_index in round {
       let group = nodes[group_index].id
-      for index = 0; index < nodes.length(); index = index + 1 {
-        let node = nodes[index]
-        if node.deferred_group == Some(node.id) {
-          for parent in nodes {
-            if Some(parent.id) == node.parent &&
-              parent.deferred_group == Some(group) {
-              next.push(index)
-              break
-            }
+      match children_by_parent_group.get(group) {
+        Some(children) =>
+          for index in children {
+            next.push(index)
           }
-        }
+        None => ()
       }
     }
     round = next
@@ -99,6 +105,9 @@ fn deferred_indices(nodes : Array[ElementNode], paint : Bool) -> Array[Int32] {
       order.push(index)
     }
   }
+  if order.length() == nodes.length() {
+    return order
+  }
   let groups : Array[Int32] = []
   for round in deferred_group_rounds(nodes) {
     if !paint {
@@ -111,12 +120,24 @@ fn deferred_indices(nodes : Array[ElementNode], paint : Bool) -> Array[Int32] {
   if paint {
     sort_deferred_groups(nodes, groups)
   }
+  let members_by_group : Map[UInt64, Array[Int32]] = Map([])
+  for index = 0; index < nodes.length(); index = index + 1 {
+    match nodes[index].deferred_group {
+      Some(group_id) =>
+        match members_by_group.get(group_id) {
+          Some(list) => list.push(index)
+          None => members_by_group.set(group_id, [index])
+        }
+      None => ()
+    }
+  }
   for root in groups {
-    let group = Some(nodes[root].id)
-    for index = 0; index < nodes.length(); index = index + 1 {
-      if nodes[index].deferred_group == group {
-        order.push(index)
-      }
+    match members_by_group.get(nodes[root].id) {
+      Some(members) =>
+        for index in members {
+          order.push(index)
+        }
+      None => ()
     }
   }
   order
