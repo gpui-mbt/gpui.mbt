@@ -11,6 +11,10 @@ import {
 // Values
 pub fn[B : @platform.Backend, V : WindowView] run_window(B, @platform.WindowId, V, timeout_ms? : Int32, max_ticks? : Int32?, present_on_start? : Bool) -> Result[WindowRunOutcome, @diagnostics.FrameworkError]
 
+pub fn[B : @platform.Backend, V : WindowView] run_window_with_recovery(B, @platform.WindowId, V, (@platform.WindowId) -> Result[Unit, @diagnostics.FrameworkError], () -> UInt64, on_renderer_state? : (RendererState, @diagnostics.FrameworkError?) -> Result[EventOutcome, @diagnostics.FrameworkError], config? : RecoveryConfig, timeout_ms? : Int32, max_ticks? : Int32?, present_on_start? : Bool) -> Result[WindowRunOutcome, @diagnostics.FrameworkError]
+
+pub fn[B : @platform.Backend, V : WindowView] run_windows(B, Array[(@platform.WindowId, V)], timeout_ms? : Int32, max_ticks? : Int32?, present_on_start? : Bool) -> Result[MultiWindowOutcome, @diagnostics.FrameworkError]
+
 // Errors
 
 // Types and methods
@@ -23,6 +27,58 @@ pub fn EventOutcome::close() -> Self
 pub fn EventOutcome::exit() -> Self
 pub fn EventOutcome::none() -> Self
 pub fn EventOutcome::repaint() -> Self
+
+pub(all) struct MultiWindowOutcome {
+  reason : RunStopReason
+  total_frames : Int32
+  total_events : Int32
+  destroyed_windows : Int32
+  remaining_windows : Int32
+}
+pub fn MultiWindowOutcome::destroyed_windows(Self) -> Int32
+pub fn MultiWindowOutcome::reason(Self) -> RunStopReason
+pub fn MultiWindowOutcome::remaining_windows(Self) -> Int32
+pub fn MultiWindowOutcome::total_events(Self) -> Int32
+pub fn MultiWindowOutcome::total_frames(Self) -> Int32
+
+pub struct RecoveryConfig {
+  // private fields
+}
+pub fn RecoveryConfig::backoff_ms(Self) -> Array[UInt64]
+pub fn RecoveryConfig::deadline_ms(Self) -> UInt64
+pub fn RecoveryConfig::new(Array[UInt64], UInt64) -> Result[Self, @diagnostics.FrameworkError]
+pub fn RecoveryConfig::standard() -> Self
+
+pub(all) enum RecoveryStep {
+  WaitMs(UInt64)
+  Attempt(Int32)
+  Exhausted(@diagnostics.FrameworkError)
+  AlreadyUnavailable
+}
+
+pub struct RendererRecovery {
+  // private fields
+}
+pub fn RendererRecovery::attempts(Self) -> Int32
+pub fn RendererRecovery::begin_explicit_recovery(Self, UInt64) -> Unit
+pub fn RendererRecovery::is_recoverable_error(@diagnostics.FrameworkError) -> Bool
+pub fn RendererRecovery::last_error(Self) -> @diagnostics.FrameworkError?
+pub fn RendererRecovery::new(config? : RecoveryConfig) -> Self
+pub fn RendererRecovery::next_step(Self, UInt64) -> RecoveryStep
+pub fn RendererRecovery::on_loss(Self, UInt64, @diagnostics.FrameworkError) -> Bool
+pub fn RendererRecovery::peek_step(Self, UInt64) -> RecoveryStep
+pub fn RendererRecovery::record_failure(Self, UInt64, @diagnostics.FrameworkError) -> RecoveryStep
+pub fn RendererRecovery::record_success(Self) -> Unit
+pub fn RendererRecovery::state(Self) -> RendererState
+
+#derive(Eq)
+pub(all) enum RendererState {
+  Ready
+  Recovering
+  Unavailable
+}
+pub fn RendererState::equal(Self, Self) -> Bool
+pub fn RendererState::not_equal(Self, Self) -> Bool
 
 #derive(Eq)
 pub(all) enum RunStopReason {

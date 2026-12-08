@@ -10,6 +10,7 @@ import ctypes
 import json
 import platform
 import plistlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -18,6 +19,14 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 APP_NAME = "GpuiAppConsumer"
 BUNDLE_ID = "org.gpui.mbt.app-consumer"
+
+
+def read_gpui_version(root: Path = ROOT) -> str:
+    manifest = (root / "moon.mod").read_text(encoding="utf-8")
+    match = re.search(r'(?m)^version\s*=\s*"([^"]+)"', manifest)
+    if match is None:
+        raise RuntimeError(f"could not find version in {root / 'moon.mod'}")
+    return match.group(1)
 MARKER = "MACOS_APP_CONSUMER_PASS"
 SOURCE = '''///|
 fn main {
@@ -53,9 +62,10 @@ def prepare_fixture(workspace: Path) -> Path:
         ROOT / "script/macos_text_prebuild.mbtx",
         workspace / "script/macos_text_prebuild.mbtx",
     )
+    version = read_gpui_version(ROOT)
     (module / "moon.mod").write_text(
         'name = "test/macos_app_consumer"\nversion = "0.0.0"\n'
-        'import { "f4ah6o/gpui@0.9.0", }\n'
+        f'import {{ "f4ah6o/gpui@{version}", }}\n'
     )
     (module / "moon.pkg").write_text(
         'import { "f4ah6o/gpui/platform/macos_app", '

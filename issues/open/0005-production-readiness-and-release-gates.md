@@ -325,3 +325,42 @@ new error variant. This remains development evidence only:
 host event sequencing, actual Japanese IME, text layout/candidate placement,
 shaping/rendering, undo, multi-cursor editing, accessibility, mutation
 evidence, and all 1.0 release gates remain pending. Issue0005 remains open.
+
+## Production readiness gap audit and foundation updates — 2026-11-29
+
+An end-to-end production-readiness assessment recorded in
+[docs/production-readiness-gaps.md](../../docs/production-readiness-gaps.md)
+confirms `gpui.mbt` (`0.10.6`) is **not production-ready for 1.0**: all 12
+gates in `docs/release-gates.json` remain `pending`, and all 19 concept rows in
+`docs/compatibility.md` remain `planned`.
+
+Implemented foundations closing portable runtime, scaling, and harness gaps:
+
+- **Scaling fixes (`O(N)` / `O(1)` amortized / `O(T log T)`)**: indexed
+  entity storage with thresholded compaction and head-pointer / single-pass
+  timer scheduling in `core/`; `FlexTreeIndex`, `O(N)` preorder validation, and
+  memoized intrinsic measurement in `layout/`; indexed lookups in `element/` and
+  `Map` + `StringBuilder` JSON in `scene/`.
+- **Portable runtime & keymap**: `run_windows` multi-window runtime
+  (`app/multi_window.mbt`), bounded `RendererRecovery` /
+  `run_window_with_recovery` (`app/recovery.mbt`), per-window state in
+  `platform/testing/scripted_backend.mbt`, and `Keystroke` / `KeyBinding` /
+  `Keymap` / `KeyChordMatcher` with seeded QuickCheck property
+  `element.keymap.precedence-v1` (`element/keymap.mbt`).
+- **Text & policy suites**: multilingual CoreText shaping/fallback/bidi/emoji
+  tests in `platform/macos_text/macos_text_wbtest.mbt`, security boundary suite
+  (`testing/security_boundaries/security_test.mbt`) +
+  [docs/security-boundaries.md](../../docs/security-boundaries.md), API
+  stability/semver policy ([docs/api-stability.md](../../docs/api-stability.md)),
+  8-scenario stability suite (`testing/stability/stability_test.mbt`), headless
+  microbenchmarks (`testing/benchmarks/` + `scripts/run_benchmarks.py`), and
+  dynamic-version clean-consumer verification across `wasm`, `wasm-gc`, `js`,
+  and `native` (`scripts/test_clean_consumer.py` + synced
+  `scripts/test_macos_app_consumer.py`).
+
+Remaining blockers keeping all 12 release gates `pending` and Issue 0005 open:
+Tier 1 native OS window/GPU/IME/accessibility E2E evidence across macOS,
+Ubuntu, and Windows; upstream `zed-industries/zed` behavioral compatibility
+audits across the compatibility matrix; full `turtles` mutation ratchet runs;
+reviewed performance & visual regression baselines on pinned CI runners; and
+reproducible checksummed/signed supply-chain release artifacts.

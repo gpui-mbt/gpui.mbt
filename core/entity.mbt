@@ -330,10 +330,13 @@ pub fn[T] App::create_entity(
           }),
         }
         let app = self
+        let slot = self.inner.val.entities.length()
         self.inner.val.entities.push({
           id,
-          release: () => release_entity(app, entity),
+          release: Some(() => release_entity(app, entity)),
         })
+        self.inner.val.entity_slots.set(id.value(), slot)
+        self.inner.val.live_entity_count += 1
         Ok(entity)
       }
     }
@@ -484,7 +487,15 @@ pub fn[T] App::destroy_entity(
           Err(reentrant_error(self, "App::destroy_entity", entity.id))
         Idle | Dispatching => {
           release_entity(self, entity)
-          self.inner.val.entities.retain(control => control.id != entity.id)
+          match self.inner.val.entity_slots.get(entity.id.value()) {
+            Some(slot) => {
+              self.inner.val.entities[slot].release = None
+              self.inner.val.entity_slots.remove(entity.id.value())
+              self.inner.val.live_entity_count -= 1
+              self.compact_entities_if_needed()
+            }
+            None => ()
+          }
           Ok(())
         }
       }

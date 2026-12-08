@@ -299,39 +299,40 @@ fn validate_image_resources(
   if !has_images {
     return Ok(())
   }
-  for i = 0; i < resources.length(); i = i + 1 {
-    if resources[i].image is Some(_) {
-      match validate_image_selection(resources[i], 0) {
+  let by_id : Map[UInt64, SceneResource] = Map([])
+  let by_content : Map[String, ImageData] = Map([])
+  for resource in resources {
+    if resource.image is Some(_) {
+      match validate_image_selection(resource, 0) {
         Err(e) => return Err(e)
         Ok(_) => ()
       }
     }
-    for j = 0; j < i; j = j + 1 {
-      if resources[i].id == resources[j].id {
-        return Err(DuplicateResource)
-      }
-      if image_resources_conflict(resources[i], resources[j]) {
-        return Err(ConflictingResource)
-      }
+    if by_id.contains(resource.id) {
+      return Err(DuplicateResource)
     }
+    match resource.image {
+      Some(data) =>
+        match by_content.get(data.content_identity) {
+          Some(existing) if existing != data => return Err(ConflictingResource)
+          None => by_content.set(data.content_identity, data)
+          _ => ()
+        }
+      None => ()
+    }
+    by_id.set(resource.id, resource)
   }
   for item in items {
     match item {
-      ImageItem(resource_id~, frame_index~, ..) => {
-        let mut found = false
-        for resource in resources {
-          if resource.id == resource_id {
-            found = true
+      ImageItem(resource_id~, frame_index~, ..) =>
+        match by_id.get(resource_id) {
+          None => return Err(MissingResource)
+          Some(resource) =>
             match validate_image_selection(resource, frame_index) {
               Err(e) => return Err(e)
               Ok(_) => ()
             }
-          }
         }
-        if !found {
-          return Err(MissingResource)
-        }
-      }
       _ => ()
     }
   }
@@ -342,7 +343,8 @@ fn validate_image_resources(
 fn validate_image_commands(
   commands : Array[PaintCommand],
 ) -> Result[Unit, ImageError] {
-  let resources : Array[SceneResource] = []
+  let by_id : Map[UInt64, SceneResource] = Map([])
+  let by_content : Map[String, ImageData] = Map([])
   for command in commands {
     match command {
       ImageCommand(
@@ -361,13 +363,23 @@ fn validate_image_commands(
           Err(e) => return Err(e)
           Ok(_) => ()
         }
-        for previous in resources {
-          if image_resources_conflict(previous, resource) {
+        match by_id.get(resource.id) {
+          Some(existing) if existing != resource =>
             return Err(ConflictingResource)
-          }
+          _ => ()
         }
-        if !image_resource_present(resource.id, resources) {
-          resources.push(resource)
+        match resource.image {
+          Some(data) =>
+            match by_content.get(data.content_identity) {
+              Some(existing) if existing != data =>
+                return Err(ConflictingResource)
+              None => by_content.set(data.content_identity, data)
+              _ => ()
+            }
+          None => ()
+        }
+        if !by_id.contains(resource.id) {
+          by_id.set(resource.id, resource)
         }
       }
       _ => ()
@@ -382,19 +394,5 @@ fn image_resource_json(resource : SceneResource) -> String {
     None => "{\"id\":\{resource.id}}"
     Some(data) =>
       "{\"id\":\{resource.id},\"kind\":\"image\",\"content_identity\":\{snapshot_text_json(data.content_identity)},\"pixel_width\":\{data.pixel_width},\"pixel_height\":\{data.pixel_height},\"frame_count\":\{data.frame_count}}"
-  }
-}
-
-///|
-fn image_resources_conflict(
-  left : SceneResource,
-  right : SceneResource,
-) -> Bool {
-  if left.id == right.id && left != right {
-    return true
-  }
-  match (left.image, right.image) {
-    (Some(a), Some(b)) => a.content_identity == b.content_identity && a != b
-    _ => false
   }
 }

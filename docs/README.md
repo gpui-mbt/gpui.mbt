@@ -1,6 +1,6 @@
 # Documentation Index
 
-All 61 design contracts, platform reports, conformance comparisons, and status
+All 64 design contracts, platform reports, conformance comparisons, and status
 documents live under `docs/` at their canonical paths (referenced by
 [scripts/check_contracts.py](../scripts/check_contracts.py) and
 [upstream provenance](provenance.md)).
@@ -17,6 +17,9 @@ documents live under `docs/` at their canonical paths (referenced by
 - [testing.md](testing.md) — Testing, property-based testing, mutation, and quality contracts
 - [performance.md](performance.md) — Performance measurement contract
 - [release.md](release.md) — Production readiness and 1.0 release gates
+- [production-readiness-gaps.md](production-readiness-gaps.md) — Current production-readiness gap register and remaining 1.0 blockers
+- [security-boundaries.md](security-boundaries.md) — Explicit trust boundaries and executable boundary checks
+- [api-stability.md](api-stability.md) — SemVer, deprecation, and public/backend API boundary policy
 
 ## 2. Layout, Elements, Painting, & Accessibility
 

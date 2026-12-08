@@ -1,11 +1,30 @@
 ///|
+priv struct FlexTreeIndex {
+  children_by_parent : Map[UInt64, Array[FlexTreeNode]]
+  width_cache : Map[UInt64, Double]
+  height_cache : Map[UInt64, Double]
+}
+
+///|
+fn build_flex_tree_index(nodes : Array[FlexTreeNode]) -> FlexTreeIndex {
+  let children_by_parent : Map[UInt64, Array[FlexTreeNode]] = Map([])
+  for node in nodes {
+    match children_by_parent.get(node.parent) {
+      Some(list) => list.push(node)
+      None => children_by_parent.set(node.parent, [node])
+    }
+  }
+  { children_by_parent, width_cache: Map([]), height_cache: Map([]), }
+}
+
+///|
 /// Before laying out a flex line, fill intrinsic fallbacks for auto dimensions
 /// of container children from descendant content. Explicit points and percent
 /// dimensions keep the behavior of the regular definite flex line.
 fn measure_direct_items(
   nodes_for_parent : Array[FlexTreeNode],
   direction : FlowDirection,
-  all_nodes : Array[FlexTreeNode],
+  tree_index : FlexTreeIndex,
   parent_depth : Int32,
 ) -> Result[Array[FlexItem], TreeLayoutError] {
   let items : Array[FlexItem] = []
@@ -13,7 +32,7 @@ fn measure_direct_items(
   for node in nodes_for_parent {
     if failure is None {
       match
-        measure_item_intrinsic(node, direction, all_nodes, parent_depth + 1) {
+        measure_item_intrinsic(node, direction, tree_index, parent_depth + 1) {
         Err(error) => failure = Some(error)
         Ok(item) => items.push(item)
       }
@@ -29,7 +48,7 @@ fn measure_direct_items(
 fn measure_item_intrinsic(
   node : FlexTreeNode,
   parent_direction : FlowDirection,
-  all_nodes : Array[FlexTreeNode],
+  tree_index : FlexTreeIndex,
   depth : Int32,
 ) -> Result[FlexItem, TreeLayoutError] {
   let item = node.item
@@ -47,7 +66,7 @@ fn measure_item_intrinsic(
   match (width_axis, node.children_style) {
     (Auto, Some(style)) =>
       match
-        measure_container_axis(node.id(), style, WidthAxis, all_nodes, depth) {
+        measure_container_axis(node.id(), style, WidthAxis, tree_index, depth) {
         Err(error) => failure = Some(error)
         Ok(value) => width = value
       }
@@ -56,7 +75,7 @@ fn measure_item_intrinsic(
   match (height_axis, node.children_style) {
     (Auto, Some(style)) if failure is None =>
       match
-        measure_container_axis(node.id(), style, HeightAxis, all_nodes, depth) {
+        measure_container_axis(node.id(), style, HeightAxis, tree_index, depth) {
         Err(error) => failure = Some(error)
         Ok(value) => height = value
       }
@@ -156,12 +175,24 @@ fn measure_container_axis(
   parent_id : UInt64,
   style : FlexTreeStyle,
   axis : MeasureAxis,
-  nodes : Array[FlexTreeNode],
+  tree_index : FlexTreeIndex,
   depth : Int32,
 ) -> Result[Double, TreeLayoutError] {
   if depth > MAX_FLEX_TREE_DEPTH {
     Err(TreeTooDeep)
   } else {
+    let cache = match axis {
+      WidthAxis => tree_index.width_cache
+      HeightAxis => tree_index.height_cache
+    }
+    match cache.get(parent_id) {
+      Some(cached) => return Ok(cached)
+      None => ()
+    }
+    let direct_nodes = match tree_index.children_by_parent.get(parent_id) {
+      Some(children) => children
+      None => []
+    }
     let axis_is_main = match (style.direction, axis) {
       (Row, WidthAxis)
       | (RowReverse, WidthAxis)
@@ -171,10 +202,8 @@ fn measure_container_axis(
     }
     let zero_flex_mode = if axis_is_main {
       let items : Array[FlexItem] = []
-      for node in nodes {
-        if node.parent == parent_id {
-          items.push(node.item)
-        }
+      for node in direct_nodes {
+        items.push(node.item)
       }
       match intrinsic_zero_flex_mode(style, items) {
         Err(error) => return Err(error)
@@ -183,13 +212,12 @@ fn measure_container_axis(
     } else {
       false
     }
-    let mut count = 0
+    let count = direct_nodes.length()
     let mut total = 0.0
     let mut maximum = 0.0
     let mut failure : TreeLayoutError? = None
-    for node in nodes {
-      if node.parent == parent_id && failure is None {
-        count += 1
+    for node in direct_nodes {
+      if failure is None {
         let item = node.item
         let (dimension, minimum, maximum_value) = if axis_is_main {
           (item.main, item.min_main, item.max_main)
@@ -215,7 +243,12 @@ fn measure_container_axis(
                 match resolved {
                   Some(value) => Ok(value)
                   None =>
-                    measure_child_intrinsic_axis(node, axis, nodes, depth + 1)
+                    measure_child_intrinsic_axis(
+                      node,
+                      axis,
+                      tree_index,
+                      depth + 1,
+                    )
                 }
               }
               match natural {
@@ -276,6 +309,7 @@ fn measure_container_axis(
           !finite(measured) {
           Err(Flex(NonFiniteValue))
         } else {
+          cache.set(parent_id, measured)
           Ok(measured)
         }
       }
@@ -287,13 +321,14 @@ fn measure_container_axis(
 fn measure_child_intrinsic_axis(
   node : FlexTreeNode,
   axis : MeasureAxis,
-  nodes : Array[FlexTreeNode],
+  tree_index : FlexTreeIndex,
   depth : Int32,
 ) -> Result[Double, TreeLayoutError] {
   match node.children_style {
-    Some(style) => measure_container_axis(node.id(), style, axis, nodes, depth)
+    Some(style) =>
+      measure_container_axis(node.id(), style, axis, tree_index, depth)
     None =>
-      if tree_has_direct_children(node.id(), nodes) {
+      if tree_index.children_by_parent.contains(node.id()) {
         Err(MissingContainer)
       } else {
         Ok(
@@ -311,22 +346,14 @@ fn validate_tree_preorder(
   root_id : UInt64,
   nodes : Array[FlexTreeNode],
 ) -> Result[Unit, TreeLayoutError] {
-  let seen : Array[UInt64] = [root_id]
-  let mut ancestors : Array[UInt64] = [root_id]
+  let seen : Map[UInt64, Unit] = Map([(root_id, ())])
+  let ancestors : Array[UInt64] = [root_id]
   let mut failure : TreeLayoutError? = None
   let mut index = 0
   while index < nodes.length() && failure is None {
     let node = nodes[index]
     let id = node.id()
-    let mut duplicate = false
-    let mut seen_index = 0
-    while seen_index < seen.length() && !duplicate {
-      if seen[seen_index] == id {
-        duplicate = true
-      }
-      seen_index += 1
-    }
-    if duplicate {
+    if seen.contains(id) {
       failure = Some(DuplicateId)
     } else {
       let mut parent_depth = -1
@@ -338,15 +365,7 @@ fn validate_tree_preorder(
         }
       }
       if parent_depth < 0 {
-        let mut parent_seen = false
-        seen_index = 0
-        while seen_index < seen.length() && !parent_seen {
-          if seen[seen_index] == node.parent {
-            parent_seen = true
-          }
-          seen_index += 1
-        }
-        failure = if parent_seen {
+        failure = if seen.contains(node.parent) {
           Some(InvalidPreorder)
         } else {
           Some(MissingParent)
@@ -354,15 +373,11 @@ fn validate_tree_preorder(
       } else if parent_depth >= MAX_FLEX_TREE_DEPTH {
         failure = Some(TreeTooDeep)
       } else {
-        let next : Array[UInt64] = []
-        let mut depth = 0
-        while depth <= parent_depth {
-          next.push(ancestors[depth])
-          depth += 1
+        while ancestors.length() > parent_depth + 1 {
+          ignore(ancestors.pop())
         }
-        next.push(id)
-        ancestors = next
-        seen.push(id)
+        ancestors.push(id)
+        seen.set(id, ())
       }
     }
     index += 1
@@ -371,19 +386,6 @@ fn validate_tree_preorder(
     Some(error) => Err(error)
     None => Ok(())
   }
-}
-
-///|
-fn tree_has_direct_children(id : UInt64, nodes : Array[FlexTreeNode]) -> Bool {
-  let mut found = false
-  let mut index = 0
-  while index < nodes.length() && !found {
-    if nodes[index].parent == id {
-      found = true
-    }
-    index += 1
-  }
-  found
 }
 
 ///|
@@ -405,24 +407,32 @@ fn intrinsic_percent_precision_ids(
   root_direction : FlowDirection?,
   nodes : Array[FlexTreeNode],
 ) -> Array[UInt64] {
-  let selected : Array[UInt64] = []
+  let node_by_id : Map[UInt64, FlexTreeNode] = Map([])
+  let has_percent_child : Map[UInt64, Unit] = Map([])
   for node in nodes {
-    if selected.contains(node.parent) {
-      selected.push(node.id())
+    node_by_id.set(node.id(), node)
+    if node.item.flex_basis is Percent(_) {
+      has_percent_child.set(node.parent, ())
+    }
+  }
+  let selected : Array[UInt64] = []
+  let selected_set : Map[UInt64, Unit] = Map([])
+  for node in nodes {
+    let id = node.id()
+    if selected_set.contains(node.parent) {
+      selected_set.set(id, ())
+      selected.push(id)
     } else {
       match node.children_style {
         None => ()
         Some(style) => {
-          let mut parent_direction = if node.parent == root_id {
+          let parent_direction = if node.parent == root_id {
             root_direction
           } else {
-            None
-          }
-          for parent in nodes {
-            if parent.id() == node.parent {
-              parent_direction = parent.children_style.map(fn(value) {
-                value.direction
-              })
+            match node_by_id.get(node.parent) {
+              Some(parent) =>
+                parent.children_style.map(fn(value) { value.direction })
+              None => None
             }
           }
           match parent_direction {
@@ -433,17 +443,9 @@ fn intrinsic_percent_precision_ids(
               } else {
                 node.item.cross
               }
-              if axis is Auto {
-                let mut has_percent = false
-                for child in nodes {
-                  if child.parent == node.id() &&
-                    child.item.flex_basis is Percent(_) {
-                    has_percent = true
-                  }
-                }
-                if has_percent {
-                  selected.push(node.id())
-                }
+              if axis is Auto && has_percent_child.contains(id) {
+                selected_set.set(id, ())
+                selected.push(id)
               }
             }
           }
@@ -452,6 +454,15 @@ fn intrinsic_percent_precision_ids(
     }
   }
   selected
+}
+
+///|
+fn intrinsic_percent_precision_set(ids : Array[UInt64]) -> Map[UInt64, Unit] {
+  let set : Map[UInt64, Unit] = Map([])
+  for id in ids {
+    set.set(id, ())
+  }
+  set
 }
 
 ///|
