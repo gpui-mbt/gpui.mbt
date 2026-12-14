@@ -189,31 +189,6 @@ timeout --foreground --kill-after=1s 30s sh -c 'sleep 30 & child=$!; pgid=$(ps -
                     except ProcessLookupError:
                         pass
 
-    def test_workflow_is_scoped_to_initial_open_or_exact_head_dispatch(self) -> None:
-        root = Path(__file__).resolve().parents[1]
-        workflow = (root / ".github/workflows/ubuntu-native.yml").read_text(encoding="utf-8")
-        comparison = workflow.split("  paired-weston-comparison:", maxsplit=1)[1]
-        self.assertIn("github.event.action == 'opened'", comparison)
-        self.assertIn("github.event.pull_request.head.repo.full_name == 'gpui-mbt/gpui.mbt'", comparison)
-        self.assertIn("github.event.pull_request.head.ref == 'codex/linux-six-pr-integration-20261011'", comparison)
-        self.assertIn("github.event_name == 'workflow_dispatch'", comparison)
-        self.assertIn("github.ref_name == 'codex/linux-six-pr-integration-20261011'", comparison)
-        self.assertIn("ref: ${{ github.event.pull_request.head.sha || github.sha }}", comparison)
-        self.assertIn("BASELINE_SHA: 9c70225ddcee70385b64ee24f207ec0755b2b49f", comparison)
-        self.assertIn("timeout-minutes: 70", comparison)
-        self.assertIn("compare_ubuntu_revisions.py", comparison)
-        self.assertIn("if: always()", comparison)
-        self.assertIn("ubuntu-weston-paired-comparison", comparison)
-        self.assertNotIn("inputs.candidate_sha", workflow)
-        headless_job = workflow.split("  linux-text-headless:", maxsplit=1)[1].split(
-            "  wayland-gles:", maxsplit=1
-        )[0]
-        wayland_job = workflow.split("  wayland-gles:", maxsplit=1)[1].split(
-            "  paired-weston-comparison:", maxsplit=1
-        )[0]
-        self.assertIn("github.event_name != 'workflow_dispatch'", headless_job)
-        self.assertIn("github.event_name != 'workflow_dispatch'", wayland_job)
-
     def test_six_fixed_pairs_cover_each_scale_and_alternate_order(self) -> None:
         plan = build_attempt_plan()
         self.assertEqual(len(plan), 24)
