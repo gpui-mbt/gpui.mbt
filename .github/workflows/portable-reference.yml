@@ -8,9 +8,6 @@ on:
   push:
     branches: [main]
     tags: ['v*']
-    paths-ignore:
-      - 'docs/**'
-      - '**/*.md'
   workflow_dispatch:
 
 permissions:
@@ -27,11 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [js, native, wasm, wasm-gc]
-    if: >-
-      github.event_name != 'pull_request' ||
-      matrix.target == 'js' ||
-      matrix.target == 'native'
+        target: ${{ fromJSON(github.event_name == 'pull_request' && '["js","native"]' || '["js","native","wasm","wasm-gc"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
