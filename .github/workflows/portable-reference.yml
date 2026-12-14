@@ -2,13 +2,23 @@ name: Portable GPUI reference replay
 
 on:
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
   push:
     branches: [main]
     tags: ['v*']
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
   workflow_dispatch:
 
 permissions:
   contents: read
+
+concurrency:
+  group: portable-reference-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   recorded-reference:
@@ -18,6 +28,10 @@ jobs:
       fail-fast: false
       matrix:
         target: [js, native, wasm, wasm-gc]
+    if: >-
+      github.event_name != 'pull_request' ||
+      matrix.target == 'js' ||
+      matrix.target == 'native'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

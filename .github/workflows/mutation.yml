@@ -1,0 +1,108 @@
+name: Mutation baselines and ratchets
+
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: Mutation scope to run
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - primitives
+          - capability
+          - mcp
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  mutate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        scope: [primitives, capability, mcp]
+    if: inputs.scope == 'all' || inputs.scope == '' || inputs.scope == matrix.scope
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: hustcer/setup-moonbit@1522f9aef02a8ca0187dfc00a41f5dd6b16750f7 # v1.23
+        with:
+          version: 1.0.0-rc1+3c0520448
+          core-version: 1.0.0-rc1+3c0520448
+      - name: Record pinned toolchain
+        run: moon version --all
+      - name: Install pinned turtles 0.5.1
+        run: |
+          mkdir -p _build/tools _build/mutation
+          moon update
+          moon install https://github.com/gpui-mbt/turtles.mbt.git cmd/turtles --rev 2aac1eec72667c7611e6199bad44661c8ba907b8 --bin _build/tools
+          _build/tools/turtles --version
+      - name: Select package scope
+        if: matrix.scope != 'primitives'
+        run: cp mutation-scopes/${{ matrix.scope }}.toml turtles.toml
+      - name: Run turtles mutation baseline/ratchet
+        env:
+          MUTATION_SCOPE: ${{ matrix.scope }}
+        run: |
+          set -o pipefail
+          set +e
+          _build/tools/turtles \
+            --dir . \
+            --jobs 2 \
+            --timeout 180 \
+            --timeout-multiplier 3 \
+            --fail-under 0 \
+            --emit-regressions \
+            --json _build/mutation/report.json \
+            --output-dir _build/mutation/turtles 2>&1 | tee _build/mutation/console.log
+          turtles_status=$?
+          set -e
+          if [ "$MUTATION_SCOPE" = "primitives" ]; then
+            if [ -s _build/mutation/report.json ]; then
+              if python3 scripts/check_turtles_report.py \
+                --report _build/mutation/report.json \
+                --output _build/mutation/summary.json \
+                --survivor-dir _build/mutation/turtles/survivors \
+                --baseline mutation-baselines/primitives.json; then
+                audit_status=0
+              else
+                audit_status=$?
+              fi
+            else
+              echo "turtles produced no valid report (exit $turtles_status)" >&2
+              audit_status=2
+            fi
+            if [ "$turtles_status" -ne 0 ]; then exit "$turtles_status"; fi
+            exit "$audit_status"
+          else
+            # Preserve a complete observation even when a baseline is absent or
+            # the ratchet fails. Neither case is allowed to pass this job.
+            python3 scripts/check_turtles_report.py \
+              --scope "$MUTATION_SCOPE/" \
+              --config "mutation-scopes/$MUTATION_SCOPE.toml" \
+              --report _build/mutation/report.json \
+              --output _build/mutation/observation.json \
+              --survivor-dir _build/mutation/turtles/survivors
+            if [ "$turtles_status" -ne 0 ]; then exit "$turtles_status"; fi
+            python3 scripts/check_turtles_report.py \
+              --scope "$MUTATION_SCOPE/" \
+              --config "mutation-scopes/$MUTATION_SCOPE.toml" \
+              --report _build/mutation/report.json \
+              --output _build/mutation/ratchet.json \
+              --survivor-dir _build/mutation/turtles/survivors \
+              --baseline "mutation-baselines/$MUTATION_SCOPE.json"
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: ${{ matrix.scope }}-mutation-report
+          path: _build/mutation/
+          if-no-files-found: ignore
+          retention-days: 30
