@@ -66,6 +66,7 @@ jobs:
         run: moon test script/macos_text_prebuild.mbtx
       - name: Run Pure MoonBit invariant linter
         run: |
+          moon update
           moon test scripts/lint_invariants.mbtx
           moon run scripts/lint_invariants.mbtx
       - name: Check all targets with warnings denied
