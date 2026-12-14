@@ -64,6 +64,10 @@ jobs:
         run: moon fmt --check
       - name: Test the prebuild hook
         run: moon test script/macos_text_prebuild.mbtx
+      - name: Run Pure MoonBit invariant linter
+        run: |
+          moon test scripts/lint_invariants.mbtx
+          moon run scripts/lint_invariants.mbtx
       - name: Check all targets with warnings denied
         run: moon check --target all --deny-warn
       - name: Test all targets with warnings denied
