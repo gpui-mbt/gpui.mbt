@@ -1,0 +1,360 @@
+----
+import {
+  "moonbitlang/core/env",
+  "moonbitlang/x/fs",
+}
+----
+
+///|
+let portable_packages : Array[String] = [
+  "primitives", "diagnostics", "core", "layout", "scene", "element", "text", "text_layout",
+  "text_session", "text_host", "text_adapter", "app", "capability", "mcp", "controls/button",
+  "controls/command_palette", "controls/text_field", "animation", "gestures", "keymap",
+  "spring", "style", "migration/host_services",
+]
+
+///|
+let mbti_required_packages : Array[String] = [
+  "primitives", "diagnostics", "core", "layout", "scene", "element", "text", "text_layout",
+  "text_session", "text_host", "text_adapter", "app", "capability", "mcp", "controls/button",
+  "controls/command_palette", "controls/text_field", "keymap", "migration/host_services",
+  "platform",
+]
+
+///|
+let max_agents_md_bytes : Int32 = 2500
+
+///|
+fn is_non_test_mbt(filename : String) -> Bool {
+  filename.has_suffix(".mbt") &&
+  !filename.has_suffix("_test.mbt") &&
+  !filename.has_suffix("_wbtest.mbt")
+}
+
+///|
+fn has_forbidden_ffi(source : String) -> Bool {
+  source.contains("extern \"c\"") ||
+  source.contains("extern \"C\"") ||
+  source.contains("extern \"js\"")
+}
+
+///|
+fn has_native_link_directive(manifest : String) -> Bool {
+  manifest.contains("native-stub") ||
+  manifest.contains("cc-link-flags") ||
+  manifest.contains("cc-flags")
+}
+
+///|
+fn has_third_party_deps(moon_mod : String) -> Bool {
+  for line_view in moon_mod.split("\n") {
+    let trimmed = line_view.trim().to_owned()
+    if trimmed.has_prefix("deps") || trimmed.has_prefix("\"deps\"") {
+      return true
+    }
+  }
+  false
+}
+
+///|
+fn extract_relative_md_links(content : String) -> Array[String] {
+  let links : Array[String] = []
+  let chars = content.to_array()
+  let n = chars.length()
+  let mut i = 0
+  let mut in_fence = false
+  while i < n {
+    if i + 2 < n &&
+      chars[i] == '`' &&
+      chars[i + 1] == '`' &&
+      chars[i + 2] == '`' {
+      in_fence = !in_fence
+      i += 3
+      continue
+    }
+    if !in_fence && chars[i] == ']' && i + 1 < n && chars[i + 1] == '(' {
+      let mut j = i + 2
+      let buf = StringBuilder()
+      while j < n && chars[j] != ')' && chars[j] != '\n' {
+        buf.write_char(chars[j])
+        j += 1
+      }
+      if j < n && chars[j] == ')' {
+        let raw = buf.to_string().trim().to_owned()
+        if raw.length() > 0 &&
+          !raw.has_prefix("http://") &&
+          !raw.has_prefix("https://") &&
+          !raw.has_prefix("mailto:") &&
+          !raw.has_prefix("#") {
+          let target = match raw.split("#").head() {
+            Some(v) => v.to_owned()
+            None => raw
+          }
+          if target.length() > 0 {
+            links.push(target)
+          }
+        }
+        i = j + 1
+        continue
+      }
+    }
+    i += 1
+  }
+  links
+}
+
+///|
+fn join_path(base : String, rel : String) -> String {
+  if base == "." || base == "" {
+    rel
+  } else {
+    "\{base}/\{rel}"
+  }
+}
+
+///|
+fn dirname(path : String) -> String {
+  let parts : Array[String] = []
+  for part in path.split("/") {
+    parts.push(part.to_owned())
+  }
+  if parts.length() <= 1 {
+    "."
+  } else {
+    let buf = StringBuilder()
+    for idx = 0; idx < parts.length() - 1; idx = idx + 1 {
+      if idx > 0 {
+        buf.write_char('/')
+      }
+      buf.write_string(parts[idx])
+    }
+    buf.to_string()
+  }
+}
+
+///|
+fn normalize_path(path : String) -> String {
+  let stack : Array[String] = []
+  for part_view in path.split("/") {
+    let part = part_view.to_owned()
+    if part == "" || part == "." {
+      continue
+    }
+    if part == ".." {
+      if stack.length() > 0 {
+        ignore(stack.pop())
+      }
+    } else {
+      stack.push(part)
+    }
+  }
+  let buf = StringBuilder()
+  for idx = 0; idx < stack.length(); idx = idx + 1 {
+    if idx > 0 {
+      buf.write_char('/')
+    }
+    buf.write_string(stack[idx])
+  }
+  buf.to_string()
+}
+
+///|
+fn audit_repo(root : String) -> Array[String] {
+  let errors : Array[String] = []
+
+  // 1. Check moon.mod exists, readme field, and zero third-party runtime deps
+  let moon_mod_path = join_path(root, "moon.mod")
+  if !@fs.path_exists(moon_mod_path) {
+    errors.push("missing moon.mod")
+  } else {
+    try {
+      let content = @fs.read_file_to_string(moon_mod_path)
+      if !content.contains("readme = \"README.mbt.md\"") {
+        errors.push("moon.mod: must declare readme = \"README.mbt.md\"")
+      }
+      if has_third_party_deps(content) {
+        errors.push("moon.mod: third-party runtime deps are forbidden")
+      }
+    } catch {
+      _ => errors.push("failed to read moon.mod")
+    }
+  }
+
+  // 2. Check root README files
+  if !@fs.path_exists(join_path(root, "README.mbt.md")) {
+    errors.push("missing README.mbt.md")
+  }
+  if !@fs.path_exists(join_path(root, "README.md")) {
+    errors.push("missing README.md")
+  }
+
+  // 3. Check portable packages for FFI purity & native link directives
+  for pkg in portable_packages {
+    let pkg_dir = join_path(root, pkg)
+    if !@fs.path_exists(pkg_dir) {
+      errors.push("missing expected portable package: \{pkg}")
+      continue
+    }
+    let manifest_path = join_path(pkg_dir, "moon.pkg")
+    if @fs.path_exists(manifest_path) {
+      try {
+        let manifest = @fs.read_file_to_string(manifest_path)
+        if has_native_link_directive(manifest) {
+          errors.push(
+            "\{pkg}/moon.pkg: native link directives are forbidden in portable packages",
+          )
+        }
+      } catch {
+        _ => errors.push("failed to read \{pkg}/moon.pkg")
+      }
+    }
+    try {
+      let entries = @fs.read_dir(pkg_dir)
+      for entry in entries {
+        if is_non_test_mbt(entry) {
+          let src_path = join_path(pkg_dir, entry)
+          let src = @fs.read_file_to_string(src_path)
+          if has_forbidden_ffi(src) {
+            errors.push(
+              "\{pkg}/\{entry}: extern FFI declarations are forbidden in portable packages",
+            )
+          }
+        }
+      }
+    } catch {
+      _ => errors.push("failed to scan \{pkg}")
+    }
+  }
+
+  // 4. Check required public interface snapshots
+  for pkg in mbti_required_packages {
+    let mbti_path = join_path(join_path(root, pkg), "pkg.generated.mbti")
+    if !@fs.path_exists(mbti_path) {
+      errors.push("\{pkg}: missing committed pkg.generated.mbti")
+    } else {
+      try {
+        let content = @fs.read_file_to_string(mbti_path)
+        if content.trim().length() == 0 {
+          errors.push("\{pkg}/pkg.generated.mbti: interface snapshot is empty")
+        }
+      } catch {
+        _ => errors.push("failed to read \{pkg}/pkg.generated.mbti")
+      }
+    }
+  }
+
+  // 5. Check AGENTS.md size cap and Markdown link integrity
+  let md_to_check : Array[String] = []
+  let agents_path = join_path(root, "AGENTS.md")
+  if @fs.path_exists(agents_path) {
+    md_to_check.push("AGENTS.md")
+    try {
+      let content = @fs.read_file_to_string(agents_path)
+      if content.length() > max_agents_md_bytes {
+        errors.push(
+          "AGENTS.md exceeds \{max_agents_md_bytes} byte cap (\{content.length()} bytes)",
+        )
+      }
+    } catch {
+      _ => errors.push("failed to read AGENTS.md")
+    }
+  }
+  if @fs.path_exists(join_path(root, "README.mbt.md")) {
+    md_to_check.push("README.mbt.md")
+  }
+  let docs_dir = join_path(root, "docs")
+  if @fs.path_exists(docs_dir) {
+    try {
+      for entry in @fs.read_dir(docs_dir) {
+        if entry.has_suffix(".md") {
+          md_to_check.push("docs/\{entry}")
+        }
+      }
+    } catch {
+      _ => errors.push("failed to scan docs/")
+    }
+  }
+  for rel_md in md_to_check {
+    let full_md = join_path(root, rel_md)
+    let base_dir = dirname(rel_md)
+    try {
+      let content = @fs.read_file_to_string(full_md)
+      for link in extract_relative_md_links(content) {
+        let resolved_rel = normalize_path(join_path(base_dir, link))
+        let resolved_full = join_path(root, resolved_rel)
+        if !@fs.path_exists(resolved_full) {
+          errors.push(
+            "\{rel_md}: broken relative link '\{link}' -> '\{resolved_rel}'",
+          )
+        }
+      }
+    } catch {
+      _ => errors.push("failed to check links in \{rel_md}")
+    }
+  }
+
+  errors
+}
+
+///|
+fn main {
+  let root = match @env.get_env_var("GPUI_LINT_ROOT") {
+    Some(v) if v.length() > 0 => v
+    _ => "."
+  }
+  let errors = audit_repo(root)
+  if errors.length() > 0 {
+    for err in errors {
+      println("LINT ERROR: \{err}")
+    }
+    println("Invariant lint failed with \{errors.length()} error(s).")
+    @env.exit(1)
+  } else {
+    println(
+      "gpui.mbt invariants OK (portable FFI purity, mbti snapshots, zero third-party deps, link integrity).",
+    )
+  }
+}
+
+///|
+test "portable FFI detector catches C and JS externs" {
+  assert_true(has_forbidden_ffi("extern \"c\" fn foo() -> Unit = \"foo\""))
+  assert_true(has_forbidden_ffi("extern \"C\" fn bar() -> Unit = \"bar\""))
+  assert_true(has_forbidden_ffi("extern \"js\" fn baz() -> Unit = \"baz\""))
+  assert_false(has_forbidden_ffi("pub fn safe(x : Int) -> Int { x + 1 }"))
+}
+
+///|
+test "native link directive detector flags native stubs and cc flags" {
+  assert_true(has_native_link_directive("native-stub: [\"foo.c\"]"))
+  assert_true(has_native_link_directive("cc-link-flags: \"-lGL\""))
+  assert_false(
+    has_native_link_directive("import { \"f4ah6o/gpui/primitives\" }"),
+  )
+}
+
+///|
+test "non-test mbt filter excludes blackbox and whitebox tests" {
+  assert_true(is_non_test_mbt("color.mbt"))
+  assert_false(is_non_test_mbt("color_test.mbt"))
+  assert_false(is_non_test_mbt("color_wbtest.mbt"))
+  assert_false(is_non_test_mbt("moon.pkg"))
+}
+
+///|
+test "relative markdown link extractor skips urls, anchors, and code fences" {
+  let sample =
+    #|See [core](core/app.mbt) and [web](https://example.com) and [sec](#top).
+    #|```md
+    #|Ignore [fake](does/not/exist.md)
+    #|```
+    #|And [doc](docs/README.md#section).
+  let links = extract_relative_md_links(sample)
+  assert_eq(links, ["core/app.mbt", "docs/README.md"])
+}
+
+///|
+test "path normalizer resolves parent segments" {
+  assert_eq(normalize_path("docs/../moon.mod"), "moon.mod")
+  assert_eq(normalize_path("./core/app.mbt"), "core/app.mbt")
+}
