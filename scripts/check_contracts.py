@@ -716,6 +716,9 @@ def validate_runtime_dependencies(root: Path) -> list[str]:
         "examples/ubuntu": {
             "ubuntu", "platform", "platform/linux_text", "text", "primitives", "diagnostics", "scene",
         },
+        "examples/x11_smoke": {
+            "x11", "platform", "diagnostics", "primitives", "scene",
+        },
         # The Ubuntu button fixture owns its portable semantic projection; its
         # native executable remains a leaf above that headless fixture.
         "examples/ubuntu_button/fixture": {
