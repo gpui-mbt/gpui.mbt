@@ -171,11 +171,21 @@ namespace WindowsButtonE2E
 
         public static InputResult SendKey(ushort virtualKey, bool keyUp)
         {
+            return SendInputs(KeyInput(virtualKey, keyUp));
+        }
+
+        public static InputResult SendKeyPair(ushort virtualKey)
+        {
+            return SendInputs(KeyInput(virtualKey, false), KeyInput(virtualKey, true));
+        }
+
+        private static INPUT KeyInput(ushort virtualKey, bool keyUp)
+        {
             INPUT input = new INPUT();
             input.type = INPUT_KEYBOARD;
             input.U.ki.wVk = virtualKey;
             input.U.ki.dwFlags = keyUp ? KEYEVENTF_KEYUP : 0;
-            return SendOne(input);
+            return input;
         }
 
         public static InputResult SendMouse(bool buttonUp)
@@ -183,16 +193,15 @@ namespace WindowsButtonE2E
             INPUT input = new INPUT();
             input.type = INPUT_MOUSE;
             input.U.mi.dwFlags = buttonUp ? MOUSEEVENTF_LEFTUP : MOUSEEVENTF_LEFTDOWN;
-            return SendOne(input);
+            return SendInputs(input);
         }
 
-        private static InputResult SendOne(INPUT input)
+        private static InputResult SendInputs(params INPUT[] inputs)
         {
-            INPUT[] inputs = new INPUT[] { input };
             InputResult result = new InputResult();
-            result.Requested = 1;
+            result.Requested = (uint)inputs.Length;
             result.InputSize = InputStructureSize();
-            result.Inserted = SendInput(1, inputs, result.InputSize);
+            result.Inserted = SendInput(result.Requested, inputs, result.InputSize);
             result.LastError = Marshal.GetLastWin32Error();
             return result;
         }
