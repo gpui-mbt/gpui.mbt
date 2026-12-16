@@ -74,11 +74,12 @@ fn main {
   let mut scale = 1.0
   let mut dirty = true
   let mut frames = 0
+  let mut runtime_error : String? = None
   println("GPUI_X11_SMOKE started width=480 height=280")
-  while host.state() == @native.Running {
+  while host.state() == @native.Running && runtime_error is None {
     match host.dispatch(100) {
       Err(error) => {
-        println("\{error.operation()}: \{error.code().label()}")
+        runtime_error = Some("\{error.operation()}: \{error.code().label()}")
         ignore(host.request_exit())
       }
       Ok(events) =>
@@ -117,7 +118,9 @@ fn main {
           if error.code() is @diagnostics.Busy {
             ()
           } else {
-            println("\{error.operation()}: \{error.code().label()}")
+            runtime_error = Some(
+              "\{error.operation()}: \{error.code().label()}",
+            )
             ignore(host.request_exit())
           }
       }
@@ -125,6 +128,9 @@ fn main {
   }
   ignore(host.destroy_window(window))
   required(host.stop())
+  if runtime_error is Some(message) {
+    abort(message)
+  }
   println("GPUI_X11_SMOKE exited frames=\{frames}")
   if frames == 0 {
     abort("no frame completed")
