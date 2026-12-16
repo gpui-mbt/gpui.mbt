@@ -31,7 +31,9 @@ This PASS is therefore limited to the software-rendered direct X11 path. Input w
 ```sh
 git clone https://github.com/gpui-mbt/gpui.mbt.git
 cd gpui.mbt
-git checkout bd7ff4e65072d66e22c5f26eddf6af51d2db19bb
+# Check out a revision that contains examples/x11_smoke, such as the
+# revision containing this verification document. The SHA above records
+# the upstream base; that base alone does not contain the smoke example.
 
 # Use the repository-workflow-pinned MoonBit toolchain:
 # moon 0.1.20261126 / moonc v1.0.0-rc1+3c0520448.
