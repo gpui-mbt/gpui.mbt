@@ -91,6 +91,53 @@ def detect_image_coder(name):
     return matches[0]
 
 
+def roles(root):
+    prefix=root/'profile/prefix'
+    prlib=prefix/'usr/lib'/TRIPLET
+    declared={
+        'gpui':root/APP,
+        'mozc-engine':root/ENGINE,
+        'mozc-server':prefix/'usr/lib/mozc/mozc_server',
+        'xvfb':prefix/'usr/bin/Xvfb',
+        'weston':prefix/'usr/bin/weston',
+        'weston-desktop-shell-client':prefix/'usr/libexec/weston-desktop-shell',
+        'weston-x11':prlib/'libweston-14/x11-backend.so',
+        'weston-desktop-shell-plugin':prlib/'weston/desktop-shell.so',
+        'ibus':prefix/'usr/bin/ibus-daemon',
+        'ibus-ui':prefix/'usr/libexec/ibus-ui-gtk3',
+        'ibus-config':prefix/'usr/libexec/ibus-dconf',
+        'ibus-gtk3-plugin':prlib/'gtk-3.0/3.0.0/immodules/im-ibus.so',
+        'schema-compiler':prlib/'glib-2.0/glib-compile-schemas',
+        'dbus':Path('/usr/bin/dbus-daemon'),
+        'python':Path('/usr/bin/python3'),
+        'python-xtest-dynamic':Path('/usr/lib')/TRIPLET/'libXtst.so.6',
+        'python-x11-dynamic':Path('/usr/lib')/TRIPLET/'libX11.so.6',
+        'convert':Path('/usr/bin/convert'),
+        'imagemagick-xwd-coder':detect_image_coder('xwd'),
+        'imagemagick-png-coder':detect_image_coder('png'),
+    }
+    return declared
+
+
+def preflight_system_runtime(root):
+    """Dependency-list probe before app/engine builds; report all failed roles."""
+    prlib=root/'profile/prefix/usr/lib'/TRIPLET
+    env=dict(SYSTEM_ENV,LD_LIBRARY_PATH=f'{prlib}:{prlib}/weston')
+    faults=[]
+    for name,path in roles(root).items():
+        if name in ('gpui','mozc-engine'):
+            continue  # those binaries do not exist yet; the final gate includes both
+        try:
+            target=path.resolve(strict=True)
+            need(under(target,root) or any(under(target,d) for d in HOST_ANCHORS),
+                 'unexpected runtime target')
+            verify_elf(path,root)
+            parse_loader(invoke([str(LOADER),'--list',str(path)],env=env).stdout)
+        except (RuntimeError,OSError) as exc:
+            faults.append(name+': '+str(exc))
+    need(not faults,'prepare dependency preflight (nothing started):\n'+'\n'.join(faults))
+
+
 def collect(root, field, mozc, out):
     prefix=root/'profile/prefix'
     prlib=prefix/'usr/lib'/TRIPLET
@@ -153,28 +200,7 @@ def collect(root, field, mozc, out):
             return {'runtime':target.relative_to(root).as_posix(),'sha256':digest(target)}
         return {'host':hosted_file(path)}
     loader=hosted_file(LOADER)
-    declared={
-        'gpui':root/APP,
-        'mozc-engine':root/ENGINE,
-        'mozc-server':prefix/'usr/lib/mozc/mozc_server',
-        'xvfb':prefix/'usr/bin/Xvfb',
-        'weston':prefix/'usr/bin/weston',
-        'weston-desktop-shell-client':prefix/'usr/libexec/weston-desktop-shell',
-        'weston-x11':prlib/'libweston-14/x11-backend.so',
-        'weston-desktop-shell-plugin':prlib/'weston/desktop-shell.so',
-        'ibus':prefix/'usr/bin/ibus-daemon',
-        'ibus-ui':prefix/'usr/libexec/ibus-ui-gtk3',
-        'ibus-config':prefix/'usr/libexec/ibus-dconf',
-        'ibus-gtk3-plugin':prlib/'gtk-3.0/3.0.0/immodules/im-ibus.so',
-        'schema-compiler':prlib/'glib-2.0/glib-compile-schemas',
-        'dbus':Path('/usr/bin/dbus-daemon'),
-        'python':Path('/usr/bin/python3'),
-        'python-xtest-dynamic':Path('/usr/lib')/TRIPLET/'libXtst.so.6',
-        'python-x11-dynamic':Path('/usr/lib')/TRIPLET/'libX11.so.6',
-        'convert':Path('/usr/bin/convert'),
-        'imagemagick-xwd-coder':detect_image_coder('xwd'),
-        'imagemagick-png-coder':detect_image_coder('png'),
-    }
+    declared=roles(root)
     links={}
     for name,path in declared.items():
         path_id=role(path)

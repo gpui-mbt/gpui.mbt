@@ -79,6 +79,7 @@ def prepare(source, root, out):
     desktop = [sys.executable, source/HERE/'gpui-desktop.py', '--root', root/'profile']
     desktop.extend(['--profile-variant','hosted-ci'])
     run(desktop + ['bootstrap', '--cache', cache, '--offline'], source, env=env)
+    hosted_execution_inventory.preflight_system_runtime(root)
     prefix = root/'profile/prefix'
     run([sys.executable, source/HERE/'mozc-prefix/rebuild.py', '--sdk-root', prefix,
          '--runtime-prefix', prefix, '--build-root', root/'mozc-build',
