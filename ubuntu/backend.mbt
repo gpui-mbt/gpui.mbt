@@ -190,6 +190,18 @@ extern "C" fn native_present_origin(
 ) -> Int32 = "gpui_present_v3"
 
 ///|
+#borrow(data, text)
+extern "C" fn native_present_shape(
+  abi : Int32,
+  host : Int32,
+  window : Int32,
+  data : FixedArray[Double],
+  length : Int32,
+  text : Bytes,
+  text_length : Int32,
+) -> Int32 = "gpui_present_v4"
+
+///|
 extern "C" fn native_recover(host : Int32, window : Int32) -> Int32 = "gpui_recover"
 
 ///|
@@ -1060,33 +1072,117 @@ priv struct MixedFrame {
 }
 
 ///|
-/// Private v2 records preserve ordered items and separately borrow one UTF-8
-/// blob. Local text clipping is implemented by the native raster path.
+/// Preflight the complete scene before classifying text, allocating records,
+/// or calling FFI. Rejects unsupported paint/image items atomically.
+fn preflight_supported_scene(
+  snapshot : @scene.SceneSnapshot,
+) -> Result[(Bool, Bool, Bool), @diagnostics.FrameworkError] {
+  if snapshot.schema_version() != 1 || snapshot.resources().length() != 0 {
+    return Err(backend_error(1, "present"))
+  }
+  let mut has_text = false
+  let mut has_origin = false
+  let mut has_shape = false
+  for item in snapshot.items() {
+    match item {
+      @scene.ImageItem(..) => return Err(backend_error(1, "present"))
+      @scene.PaintItem(shape~, fill~, ..) =>
+        match (shape, fill) {
+          (
+            @scene.RoundedQuad(..) | @scene.RoundedBorder(..),
+            @scene.FloatSolid(_),
+          ) => {
+            match shape.validate() {
+              Ok(_) => ()
+              Err(_) => return Err(backend_error(3, "present"))
+            }
+            match fill.validate() {
+              Ok(_) => ()
+              Err(_) => return Err(backend_error(3, "present"))
+            }
+            has_shape = true
+          }
+          _ => return Err(backend_error(1, "present"))
+        }
+      @scene.TextItem(..) => has_text = true
+      @scene.TextRunItem(..) => {
+        has_text = true
+        has_origin = true
+      }
+      @scene.QuadItem(..) => ()
+    }
+  }
+  Ok((has_text, has_origin, has_shape))
+}
+
+///|
+fn write_record_common(
+  data : FixedArray[Double],
+  offset : Int,
+  viewport : @primitives.Rect,
+  chains : Array[@scene.ClipChain],
+  bounds : @primitives.Rect,
+  red : Double,
+  green : Double,
+  blue : Double,
+  alpha : Double,
+  transform : @scene.AffineTransform,
+  opacity : Double,
+  clip_chain_id : Int32?,
+) -> Unit {
+  let mut clip = Some(viewport)
+  if clip_chain_id is Some(id) {
+    for chain in chains {
+      if chain.id() == id {
+        for rect in chain.rects() {
+          clip = match clip {
+            Some(current) => current.intersection(rect)
+            None => None
+          }
+        }
+      }
+    }
+  }
+  data[offset + 1] = bounds.left()
+  data[offset + 2] = bounds.top()
+  data[offset + 3] = bounds.size().width()
+  data[offset + 4] = bounds.size().height()
+  data[offset + 5] = red
+  data[offset + 6] = green
+  data[offset + 7] = blue
+  data[offset + 8] = alpha
+  data[offset + 9] = transform.a()
+  data[offset + 10] = transform.b()
+  data[offset + 11] = transform.c()
+  data[offset + 12] = transform.d()
+  data[offset + 13] = transform.tx()
+  data[offset + 14] = transform.ty()
+  data[offset + 15] = opacity
+  if clip is Some(rect) {
+    data[offset + 16] = rect.left()
+    data[offset + 17] = rect.top()
+    data[offset + 18] = rect.size().width()
+    data[offset + 19] = rect.size().height()
+  }
+}
+
+///|
+/// Private v2/v3/v4 records preserve ordered items and separately borrow one
+/// UTF-8 blob. Local text clipping and SDF rounded shapes are implemented by
+/// the native raster path.
 fn mixed_frame_data(
   snapshot : @scene.SceneSnapshot,
 ) -> Result[MixedFrame, @diagnostics.FrameworkError] {
-  // Enhanced and image paint are unsupported by the legacy native ABI.
-  // Preflight the complete scene before classifying text, allocating records,
-  // or calling FFI.
-  let snapshot = match snapshot.legacy_v1_subset() {
-    Ok(legacy) => legacy
-    Err(_) => return Err(backend_error(1, "present"))
-  }
-  if snapshot.schema_version() != 1 || snapshot.resources().length() != 0 {
-    return Err(backend_error(1, "present"))
+  let (_, has_origin, has_shape) = match preflight_supported_scene(snapshot) {
+    Ok(flags) => flags
+    Err(error) => return Err(error)
   }
   let viewport = snapshot.viewport()
   let items = snapshot.items()
   if items.length() > 100000 {
     return Err(backend_error(8, "present"))
   }
-  let mut has_origin = false
-  for item in items {
-    if item is @scene.TextRunItem(..) {
-      has_origin = true
-    }
-  }
-  let stride = if has_origin { 25 } else { 23 }
+  let stride = if has_shape { 27 } else if has_origin { 25 } else { 23 }
   let data = FixedArray::make(5 + items.length() * stride, 0.0)
   data[0] = viewport.left()
   data[1] = viewport.top()
@@ -1099,10 +1195,61 @@ fn mixed_frame_data(
   for index = 0; index < items.length(); index = index + 1 {
     let offset = 5 + index * stride
     match items[index] {
-      @scene.PaintItem(..) | @scene.ImageItem(..) =>
-        return Err(backend_error(1, "present"))
-      @scene.TextItem(text~, font_size~, ..)
-      | @scene.TextRunItem(text~, font_size~, ..) => {
+      @scene.ImageItem(..) => return Err(backend_error(1, "present"))
+      @scene.PaintItem(shape~, fill~, transform~, opacity~, clip_chain_id~, ..) =>
+        match (shape, fill) {
+          (@scene.RoundedQuad(bounds~, radius~), @scene.FloatSolid(color)) => {
+            data[offset] = 3.0
+            write_record_common(
+              data,
+              offset,
+              viewport,
+              chains,
+              bounds,
+              color.red() * 255.0,
+              color.green() * 255.0,
+              color.blue() * 255.0,
+              color.alpha() * 255.0,
+              transform,
+              opacity,
+              clip_chain_id,
+            )
+            data[offset + 25] = radius
+          }
+          (
+            @scene.RoundedBorder(bounds~, radius~, border_width~),
+            @scene.FloatSolid(color),
+          ) => {
+            data[offset] = 4.0
+            write_record_common(
+              data,
+              offset,
+              viewport,
+              chains,
+              bounds,
+              color.red() * 255.0,
+              color.green() * 255.0,
+              color.blue() * 255.0,
+              color.alpha() * 255.0,
+              transform,
+              opacity,
+              clip_chain_id,
+            )
+            data[offset + 25] = radius
+            data[offset + 26] = border_width
+          }
+          _ => return Err(backend_error(1, "present"))
+        }
+      @scene.TextItem(
+        bounds~,
+        text~,
+        font_size~,
+        color~,
+        transform~,
+        opacity~,
+        clip_chain_id~,
+        ..
+      ) => {
         text_count += 1
         if text_count > 256 {
           return Err(backend_error(8, "present"))
@@ -1127,11 +1274,7 @@ fn mixed_frame_data(
           blob.length() > 1048576 - bytes.length() {
           return Err(backend_error(8, "present"))
         }
-        data[offset] = if items[index] is @scene.TextRunItem(..) {
-          2.0
-        } else {
-          1.0
-        }
+        data[offset] = 1.0
         data[offset + 20] = blob.length().to_double()
         data[offset + 21] = bytes.length().to_double()
         data[offset + 22] = font_size
@@ -1141,72 +1284,104 @@ fn mixed_frame_data(
           }
           blob.push(byte)
         }
+        write_record_common(
+          data,
+          offset,
+          viewport,
+          chains,
+          bounds,
+          color.red().to_double(),
+          color.green().to_double(),
+          color.blue().to_double(),
+          color.alpha().to_double(),
+          transform,
+          opacity,
+          clip_chain_id,
+        )
       }
-      @scene.QuadItem(..) => ()
-    }
-    if items[index] is @scene.TextRunItem(text_origin~, ..) {
-      data[offset + 23] = text_origin.x()
-      data[offset + 24] = text_origin.y()
-    }
-    match items[index] {
-      @scene.PaintItem(..) | @scene.ImageItem(..) =>
-        return Err(backend_error(1, "present"))
-      @scene.QuadItem(bounds~, color~, transform~, opacity~, clip_chain_id~, ..)
-      | @scene.TextItem(
+      @scene.TextRunItem(
         bounds~,
-        color~,
-        transform~,
-        opacity~,
-        clip_chain_id~,
-        ..
-      )
-      | @scene.TextRunItem(
-        bounds~,
+        text_origin~,
+        text~,
+        font_size~,
         color~,
         transform~,
         opacity~,
         clip_chain_id~,
         ..
       ) => {
-        let mut clip = Some(viewport)
-        if clip_chain_id is Some(id) {
-          for chain in chains {
-            if chain.id() == id {
-              for rect in chain.rects() {
-                clip = match clip {
-                  Some(current) => current.intersection(rect)
-                  None => None
-                }
-              }
-            }
+        text_count += 1
+        if text_count > 256 {
+          return Err(backend_error(8, "present"))
+        }
+        if font_size > @linux_text.max_font_size_px {
+          return Err(backend_error(1, "present"))
+        }
+        let document = match @text.TextDocument::new(text) {
+          Ok(value) => value
+          Err(_) => return Err(backend_error(1, "present"))
+        }
+        let byte_length = match document.utf8_length() {
+          Ok(value) => value
+          Err(_) => return Err(backend_error(8, "present"))
+        }
+        if byte_length > @linux_text.max_text_bytes ||
+          blob.length() > 1048576 - byte_length {
+          return Err(backend_error(8, "present"))
+        }
+        let bytes = @utf8.encode(document.text())
+        if bytes.length() > @linux_text.max_text_bytes ||
+          blob.length() > 1048576 - bytes.length() {
+          return Err(backend_error(8, "present"))
+        }
+        data[offset] = 2.0
+        data[offset + 20] = blob.length().to_double()
+        data[offset + 21] = bytes.length().to_double()
+        data[offset + 22] = font_size
+        data[offset + 23] = text_origin.x()
+        data[offset + 24] = text_origin.y()
+        for byte in bytes {
+          if byte == b'\x00' {
+            return Err(backend_error(1, "present"))
           }
+          blob.push(byte)
         }
-        data[offset + 1] = bounds.left()
-        data[offset + 2] = bounds.top()
-        data[offset + 3] = bounds.size().width()
-        data[offset + 4] = bounds.size().height()
-        data[offset + 5] = color.red().to_double()
-        data[offset + 6] = color.green().to_double()
-        data[offset + 7] = color.blue().to_double()
-        data[offset + 8] = color.alpha().to_double()
-        data[offset + 9] = transform.a()
-        data[offset + 10] = transform.b()
-        data[offset + 11] = transform.c()
-        data[offset + 12] = transform.d()
-        data[offset + 13] = transform.tx()
-        data[offset + 14] = transform.ty()
-        data[offset + 15] = opacity
-        if clip is Some(rect) {
-          data[offset + 16] = rect.left()
-          data[offset + 17] = rect.top()
-          data[offset + 18] = rect.size().width()
-          data[offset + 19] = rect.size().height()
-        }
+        write_record_common(
+          data,
+          offset,
+          viewport,
+          chains,
+          bounds,
+          color.red().to_double(),
+          color.green().to_double(),
+          color.blue().to_double(),
+          color.alpha().to_double(),
+          transform,
+          opacity,
+          clip_chain_id,
+        )
       }
+      @scene.QuadItem(bounds~, color~, transform~, opacity~, clip_chain_id~, ..) =>
+        write_record_common(
+          data,
+          offset,
+          viewport,
+          chains,
+          bounds,
+          color.red().to_double(),
+          color.green().to_double(),
+          color.blue().to_double(),
+          color.alpha().to_double(),
+          transform,
+          opacity,
+          clip_chain_id,
+        )
     }
   }
   Ok({
-    abi: if has_origin {
+    abi: if has_shape {
+      4
+    } else if has_origin {
       3
     } else {
       2
@@ -1222,20 +1397,11 @@ pub fn Host::present(
   window : @platform.WindowId,
   snapshot : @scene.SceneSnapshot,
 ) -> Result[Unit, @diagnostics.FrameworkError] {
-  // Enhanced and image paint are unsupported by the legacy native ABI.
-  // Preflight the complete scene before classifying text, allocating records,
-  // or calling FFI.
-  let snapshot = match snapshot.legacy_v1_subset() {
-    Ok(legacy) => legacy
-    Err(_) => return Err(backend_error(1, "present"))
+  let (has_text, _, has_shape) = match preflight_supported_scene(snapshot) {
+    Ok(flags) => flags
+    Err(error) => return Err(error)
   }
-  let mut has_text = false
-  for item in snapshot.items() {
-    if item is @scene.TextItem(..) || item is @scene.TextRunItem(..) {
-      has_text = true
-    }
-  }
-  if !has_text {
+  if !has_text && !has_shape {
     match frame_data(snapshot) {
       Err(error) => Err(error)
       Ok(data) =>
@@ -1250,14 +1416,26 @@ pub fn Host::present(
         )
     }
   } else {
-    match @linux_text.require_grayscale_raster() {
-      Ok(_) => ()
-      Err(_) => return Err(backend_error(1, "present"))
+    if has_text {
+      match @linux_text.require_grayscale_raster() {
+        Ok(_) => ()
+        Err(_) => return Err(backend_error(1, "present"))
+      }
     }
     match mixed_frame_data(snapshot) {
       Err(error) => Err(error)
       Ok(frame) => {
-        let status = if frame.abi == 3 {
+        let status = if frame.abi == 4 {
+          native_present_shape(
+            4,
+            self.token,
+            window.value().to_int(),
+            frame.data,
+            frame.data.length(),
+            frame.text,
+            frame.text.length(),
+          )
+        } else if frame.abi == 3 {
           native_present_origin(
             3,
             self.token,
