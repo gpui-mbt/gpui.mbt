@@ -75,6 +75,23 @@ extern "C" fn native_metrics(
 
 ///|
 #borrow(metrics)
+extern "C" fn native_capture_frame_metrics(
+  host : Int32,
+  window : Int32,
+  metrics : FixedArray[Double],
+) -> Int32 = "gpui_x11_capture_frame_metrics_v1"
+
+///|
+#borrow(output)
+extern "C" fn native_capture_frame_copy(
+  host : Int32,
+  window : Int32,
+  output : FixedArray[Byte],
+  capacity : Int32,
+) -> Int32 = "gpui_x11_capture_frame_copy_v1"
+
+///|
+#borrow(metrics)
 extern "C" fn native_frame_metrics(
   host : Int32,
   window : Int32,
@@ -188,6 +205,18 @@ extern "C" fn native_present_styled_text(
   text : Bytes,
   text_length : Int32,
 ) -> Int32 = "gpui_x11_present_v6"
+
+///|
+#borrow(data, text)
+extern "C" fn native_present_capture_styled_text(
+  abi : Int32,
+  host : Int32,
+  window : Int32,
+  data : FixedArray[Double],
+  length : Int32,
+  text : Bytes,
+  text_length : Int32,
+) -> Int32 = "gpui_x11_present_capture_v6"
 
 ///|
 #borrow(rgba)
@@ -1137,6 +1166,14 @@ fn write_record_common(
 fn mixed_frame_data(
   snapshot : @scene.SceneSnapshot,
 ) -> Result[MixedFrame, @diagnostics.FrameworkError] {
+  mixed_frame_data_with_stride(snapshot, false)
+}
+
+///|
+fn mixed_frame_data_with_stride(
+  snapshot : @scene.SceneSnapshot,
+  force_v6 : Bool,
+) -> Result[MixedFrame, @diagnostics.FrameworkError] {
   let (_, has_origin, has_shape, has_image, has_styled_text) = match
     preflight_supported_scene(snapshot) {
     Ok(flags) => flags
@@ -1147,7 +1184,7 @@ fn mixed_frame_data(
   if items.length() > 100000 {
     return Err(backend_error(8, "present"))
   }
-  let stride = if has_styled_text {
+  let stride = if force_v6 || has_styled_text {
     37
   } else if has_image {
     34
@@ -1511,7 +1548,7 @@ fn mixed_frame_data(
     }
   }
   Ok({
-    abi: if has_styled_text {
+    abi: if force_v6 || has_styled_text {
       6
     } else if has_image {
       5
@@ -1616,6 +1653,85 @@ pub fn Host::present(
         outcome(status, "present")
       }
     }
+  }
+}
+
+///|
+/// Present a scene snapshot using ABI 6 and unconditionally return the
+/// captured RGBA8 row-major top-to-bottom pixel buffer as `(width, height, rgba)`.
+pub fn Host::present_and_capture(
+  self : Host,
+  window : @platform.WindowId,
+  snapshot : @scene.SceneSnapshot,
+) -> Result[(Int32, Int32, FixedArray[Byte]), @diagnostics.FrameworkError] {
+  let (has_text, _, _, _, _) = match preflight_supported_scene(snapshot) {
+    Ok(flags) => flags
+    Err(error) => return Err(error)
+  }
+  if has_text {
+    match @linux_text.require_grayscale_raster() {
+      Ok(_) => ()
+      Err(_) => return Err(backend_error(1, "present_and_capture"))
+    }
+  }
+  let frame = match mixed_frame_data_with_stride(snapshot, true) {
+    Ok(value) => value
+    Err(error) => return Err(error)
+  }
+  let status = native_present_capture_styled_text(
+    6,
+    self.token,
+    window.value().to_int(),
+    frame.data,
+    frame.data.length(),
+    frame.text,
+    frame.text.length(),
+  )
+  match outcome(status, "present_and_capture") {
+    Ok(_) => ()
+    Err(error) => return Err(error)
+  }
+  let metrics : FixedArray[Double] = FixedArray::make(3, 0.0)
+  match
+    outcome(
+      native_capture_frame_metrics(
+        self.token,
+        window.value().to_int(),
+        metrics,
+      ),
+      "present_and_capture",
+    ) {
+    Ok(_) => ()
+    Err(error) => return Err(error)
+  }
+  let width = metrics[0].to_int()
+  let height = metrics[1].to_int()
+  if !exact_i32(metrics[0]) ||
+    !exact_i32(metrics[1]) ||
+    width <= 0 ||
+    height <= 0 {
+    return Err(backend_error(2, "present_and_capture"))
+  }
+  let bytes64 = width.to_int64() * height.to_int64() * 4L
+  if bytes64 <= 0L || bytes64 > 67108864L {
+    return Err(backend_error(8, "present_and_capture"))
+  }
+  let output : FixedArray[Byte] = FixedArray::make(
+    bytes64.to_int(),
+    (0).to_byte(),
+  )
+  match
+    outcome(
+      native_capture_frame_copy(
+        self.token,
+        window.value().to_int(),
+        output,
+        output.length(),
+      ),
+      "present_and_capture",
+    ) {
+    Ok(_) => Ok((width, height, output))
+    Err(error) => Err(error)
   }
 }
 
