@@ -15,45 +15,65 @@ fn rgba_at(
 }
 
 ///|
+fn expect_ok[T](
+  result : Result[T, @diagnostics.FrameworkError],
+  context : String,
+) -> T raise {
+  match result {
+    Ok(value) => value
+    Err(_) => fail(context)
+  }
+}
+
+///|
 test "headless_egl multi-window lifecycle and resize without display" {
-  let host = match Host::start() {
-    Ok(h) => h
-    Err(error) => fail("Host::start failed: \{error.code()}")
-  }
-  let w1 = match host.create_window(160, 90, "Window 1") {
-    Ok(id) => id
-    Err(error) => fail("create_window 1 failed: \{error.code()}")
-  }
-  let w2 = match host.create_window(200, 120, "Window 2") {
-    Ok(id) => id
-    Err(error) => fail("create_window 2 failed: \{error.code()}")
-  }
+  let host = expect_ok(Host::start(), "Host::start failed")
+  let w1 = expect_ok(
+    host.create_window(160, 90, "Window 1"),
+    "create_window 1 failed",
+  )
+  let w2 = expect_ok(
+    host.create_window(200, 120, "Window 2"),
+    "create_window 2 failed",
+  )
   assert_true(w1 != w2)
-  assert_eq(host.window_metrics(w1), Ok((160.0, 90.0, 1.0)))
-  assert_eq(host.window_metrics(w2), Ok((200.0, 120.0, 1.0)))
-  assert_eq(host.set_size(w1, 120, 80), Ok(()))
-  assert_eq(host.window_metrics(w1), Ok((120.0, 80.0, 1.0)))
-  assert_eq(host.window_metrics(w2), Ok((200.0, 120.0, 1.0)))
-  assert_eq(host.destroy_window(w1), Ok(()))
+  assert_eq(
+    expect_ok(host.window_metrics(w1), "window_metrics w1"),
+    (160.0, 90.0, 1.0),
+  )
+  assert_eq(
+    expect_ok(host.window_metrics(w2), "window_metrics w2"),
+    (200.0, 120.0, 1.0),
+  )
+  expect_ok(host.set_size(w1, 120, 80), "set_size w1")
+  assert_eq(
+    expect_ok(host.window_metrics(w1), "window_metrics w1 after resize"),
+    (120.0, 80.0, 1.0),
+  )
+  assert_eq(
+    expect_ok(host.window_metrics(w2), "window_metrics w2 unaffected"),
+    (200.0, 120.0, 1.0),
+  )
+  expect_ok(host.destroy_window(w1), "destroy_window w1")
   assert_true(host.window_metrics(w1) is Err(_))
-  assert_eq(host.window_metrics(w2), Ok((200.0, 120.0, 1.0)))
-  assert_eq(host.stop(), Ok(()))
+  assert_eq(
+    expect_ok(host.window_metrics(w2), "window_metrics w2 after w1 destroy"),
+    (200.0, 120.0, 1.0),
+  )
+  expect_ok(host.stop(), "stop")
 }
 
 ///|
 test "headless_egl multi-window present_and_capture rounded quad image and styled text" {
-  let host = match Host::start() {
-    Ok(h) => h
-    Err(error) => fail("Host::start failed: \{error.code()}")
-  }
-  let w1 = match host.create_window(160, 90, "Shapes & Image") {
-    Ok(id) => id
-    Err(error) => fail("create_window 1 failed: \{error.code()}")
-  }
-  let w2 = match host.create_window(200, 100, "Quad & Text") {
-    Ok(id) => id
-    Err(error) => fail("create_window 2 failed: \{error.code()}")
-  }
+  let host = expect_ok(Host::start(), "Host::start failed")
+  let w1 = expect_ok(
+    host.create_window(160, 90, "Shapes & Image"),
+    "create_window 1 failed",
+  )
+  let w2 = expect_ok(
+    host.create_window(200, 100, "Quad & Text"),
+    "create_window 2 failed",
+  )
   // Upload a 2x2 solid blue RGBA8 image shared across the host.
   let img_bytes = Bytes::makei(16, fn(i) {
     match i % 4 {
@@ -63,32 +83,37 @@ test "headless_egl multi-window present_and_capture rounded quad image and style
     }
   })
   let img_id = 42UL
-  assert_eq(host.upload_image(img_id, 0, 2, 2, img_bytes), Ok(()))
+  expect_ok(host.upload_image(img_id, 0, 2, 2, img_bytes), "upload_image")
   // Window 1: red rounded quad (radius=12) + blue image quad.
-  let b1 = @scene.SceneBuilder::new(
+  let identity = @scene.AffineTransform::identity()
+  let img_data = @scene.ImageData::new(
+    "0000000000000000000000000000000000000000000000000000000000000042", 2, 2, 1,
+  ).unwrap()
+  let red = @primitives.FloatColor::rgba(1.0, 0.0, 0.0, 1.0).unwrap()
+  let rounded_bounds = @primitives.Rect::new(10.0, 10.0, 60.0, 60.0).unwrap()
+  let rounded_item = @scene.SceneItem::paint(
+    1UL,
+    @scene.RoundedQuad(bounds=rounded_bounds, radius=12.0),
+    @scene.FloatSolid(red),
+    identity,
+    1.0,
+    None,
+  ).unwrap()
+  let img_rect = @primitives.Rect::new(90.0, 20.0, 40.0, 40.0).unwrap()
+  let img_item = @scene.SceneItem::image(
+    2UL, img_id, 0, img_rect, img_rect, identity, 1.0, None,
+  ).unwrap()
+  let snap1 = @scene.SceneSnapshot::new(
     @primitives.Rect::new(0.0, 0.0, 160.0, 90.0).unwrap(),
     1.0,
+    [@scene.SceneResource::image(img_id, img_data)],
+    [],
+    [rounded_item, img_item],
   ).unwrap()
-  let img_data = @scene.ImageData::new(
-    2, 2, 1, "0000000000000000000000000000000000000000000000000000000000000042",
-  ).unwrap()
-  assert_eq(b1.register_image(img_id, img_data), Ok(()))
-  let red = @scene.FloatRgba::new(1.0, 0.0, 0.0, 1.0).unwrap()
-  let rounded_bounds = @primitives.Rect::new(10.0, 10.0, 60.0, 60.0).unwrap()
-  assert_eq(
-    b1.push_paint(
-      @scene.RoundedQuad(bounds=rounded_bounds, radius=12.0),
-      @scene.FloatSolid(red),
-    ),
-    Ok(()),
+  let (cw1, ch1, px1) = expect_ok(
+    host.present_and_capture(w1, snap1),
+    "present_and_capture w1 failed",
   )
-  let img_rect = @primitives.Rect::new(90.0, 20.0, 40.0, 40.0).unwrap()
-  assert_eq(b1.push_image(img_id, 0, img_rect, img_rect), Ok(()))
-  let snap1 = b1.finish()
-  let (cw1, ch1, px1) = match host.present_and_capture(w1, snap1) {
-    Ok(v) => v
-    Err(error) => fail("present_and_capture w1 failed: \{error.code()}")
-  }
   assert_eq(cw1, 160)
   assert_eq(ch1, 90)
   // Center of rounded quad should be red.
@@ -101,33 +126,40 @@ test "headless_egl multi-window present_and_capture rounded quad image and style
   let (ir, ig, ib, ia) = rgba_at(px1, cw1, 110, 40)
   assert_true(ir < 15 && ig < 15 && ib > 240 && ia > 240)
   // Window 2: green quad + white bold styled text run.
-  let b2 = @scene.SceneBuilder::new(
+  let green = @primitives.Color::rgba(0, 255, 0, 255).unwrap()
+  let quad_item = @scene.SceneItem::quad(
+    1UL,
+    @primitives.Rect::new(0.0, 0.0, 40.0, 40.0).unwrap(),
+    green,
+    identity,
+    1.0,
+    None,
+  ).unwrap()
+  let white = @primitives.Color::rgba(255, 255, 255, 255).unwrap()
+  let text_item = @scene.SceneItem::styled_text_run(
+    2UL,
+    @primitives.Rect::new(50.0, 20.0, 140.0, 50.0).unwrap(),
+    @primitives.Point::new(54.0, 24.0).unwrap(),
+    "Hello",
+    "sans",
+    20.0,
+    700,
+    white,
+    identity,
+    1.0,
+    None,
+  ).unwrap()
+  let snap2 = @scene.SceneSnapshot::new(
     @primitives.Rect::new(0.0, 0.0, 200.0, 100.0).unwrap(),
     1.0,
+    [],
+    [],
+    [quad_item, text_item],
   ).unwrap()
-  let green = @primitives.Color::new(0, 255, 0, 255).unwrap()
-  assert_eq(
-    b2.push_quad(@primitives.Rect::new(0.0, 0.0, 40.0, 40.0).unwrap(), green),
-    Ok(()),
+  let (cw2, ch2, px2) = expect_ok(
+    host.present_and_capture(w2, snap2),
+    "present_and_capture w2 failed",
   )
-  let white = @primitives.Color::new(255, 255, 255, 255).unwrap()
-  assert_eq(
-    b2.push_styled_text_run(
-      @primitives.Rect::new(50.0, 20.0, 140.0, 50.0).unwrap(),
-      @primitives.Point::new(54.0, 24.0).unwrap(),
-      "Hello",
-      "sans",
-      20.0,
-      700,
-      white,
-    ),
-    Ok(()),
-  )
-  let snap2 = b2.finish()
-  let (cw2, ch2, px2) = match host.present_and_capture(w2, snap2) {
-    Ok(v) => v
-    Err(error) => fail("present_and_capture w2 failed: \{error.code()}")
-  }
   assert_eq(cw2, 200)
   assert_eq(ch2, 100)
   // Green quad pixel at (20,20).
@@ -144,6 +176,6 @@ test "headless_egl multi-window present_and_capture rounded quad image and style
     }
   }
   assert_true(lit_text_pixels > 20)
-  assert_eq(host.release_image(img_id), Ok(()))
-  assert_eq(host.stop(), Ok(()))
+  expect_ok(host.release_image(img_id), "release_image")
+  expect_ok(host.stop(), "stop")
 }
