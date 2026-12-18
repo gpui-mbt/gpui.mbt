@@ -194,6 +194,12 @@ fn run_demo_mode() -> Unit {
 
 ///|
 fn main {
+  if @env.args().contains("--enhanced-scene") {
+    enhanced_scene_smoke() catch {
+      error => abort(error.to_string())
+    }
+    return
+  }
   if @env.args().contains("--text-host") {
     run_text_host_mode()
   } else {

@@ -71,4 +71,11 @@ int32_t gpui_macos_text_next_v1(int64_t window, int64_t epoch,
                                 int32_t timeout_ms, double *fields,
                                 uint8_t *payload, int32_t capacity);
 int32_t gpui_macos_text_available_v1(void);
+// Scene transport: canonical scene JSON; feature ABI 4 (SDF), 5 (images),
+// 6 (styled text and native drawable capture). Legacy op 9 remains unchanged.
+int32_t gpui_macos_present_scene_v1(int64_t host, int64_t window, int32_t abi, int32_t capture, const uint8_t *bytes, int32_t length);
+int32_t gpui_macos_upload_image_v1(int64_t host, int64_t resource, int32_t index, int32_t width, int32_t height, const uint8_t *bytes, int32_t length);
+int32_t gpui_macos_release_image_v1(int64_t host, int64_t resource);
+int32_t gpui_macos_capture_metrics_v1(int64_t host, int64_t window, int32_t *output);
+int32_t gpui_macos_capture_copy_v1(int64_t host, int64_t window, uint8_t *output, int32_t capacity);
 #endif

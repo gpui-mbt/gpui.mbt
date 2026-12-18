@@ -167,3 +167,46 @@ extern "C" fn text_next(
 
 ///|
 extern "C" fn text_available() -> Int32 = "gpui_macos_text_available"
+
+///|
+#borrow(bytes)
+extern "C" fn native_present_scene(
+  host : Int64,
+  window : Int64,
+  abi : Int32,
+  capture : Int32,
+  bytes : Bytes,
+  length : Int32,
+) -> Int32 = "gpui_macos_present_scene"
+
+///|
+#borrow(bytes)
+extern "C" fn native_upload_image(
+  host : Int64,
+  resource : Int64,
+  index : Int32,
+  width : Int32,
+  height : Int32,
+  bytes : Bytes,
+  length : Int32,
+) -> Int32 = "gpui_macos_upload_image"
+
+///|
+extern "C" fn native_release_image(host : Int64, resource : Int64) -> Int32 = "gpui_macos_release_image"
+
+///|
+#borrow(output)
+extern "C" fn native_capture_metrics(
+  host : Int64,
+  window : Int64,
+  output : FixedArray[Int32],
+) -> Int32 = "gpui_macos_capture_metrics"
+
+///|
+#borrow(output)
+extern "C" fn native_capture_copy(
+  host : Int64,
+  window : Int64,
+  output : FixedArray[Byte],
+  capacity : Int32,
+) -> Int32 = "gpui_macos_capture_copy"
