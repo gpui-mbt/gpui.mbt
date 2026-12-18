@@ -113,3 +113,52 @@ fn text_next(
 fn text_available() -> Int32 {
   0
 }
+
+///|
+fn native_present_scene(
+  _host : Int64,
+  _window : Int64,
+  _abi : Int32,
+  _capture : Int32,
+  _bytes : Bytes,
+  _length : Int32,
+) -> Int32 {
+  9
+}
+
+///|
+fn native_upload_image(
+  _host : Int64,
+  _resource : Int64,
+  _index : Int32,
+  _width : Int32,
+  _height : Int32,
+  _bytes : Bytes,
+  _length : Int32,
+) -> Int32 {
+  9
+}
+
+///|
+fn native_release_image(_host : Int64, _resource : Int64) -> Int32 {
+  9
+}
+
+///|
+fn native_capture_metrics(
+  _host : Int64,
+  _window : Int64,
+  _output : FixedArray[Int32],
+) -> Int32 {
+  9
+}
+
+///|
+fn native_capture_copy(
+  _host : Int64,
+  _window : Int64,
+  _output : FixedArray[Byte],
+  _capacity : Int32,
+) -> Int32 {
+  9
+}

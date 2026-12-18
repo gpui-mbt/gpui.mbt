@@ -19,7 +19,7 @@ test "enhanced guard preserves legacy macOS JSON bytes exactly" {
 }
 
 ///|
-test "enhanced paint fails before native staging including mixed and oversized text" {
+test "unsupported enhanced paint fails before native staging including mixed and oversized text" {
   let viewport = @primitives.Rect::new(0.0, 0.0, 100.0, 80.0).unwrap()
   let color = @primitives.Color::rgba(12, 34, 56, 255).unwrap()
   let start = @primitives.FloatColor::rgba(1.0, 0.0, 0.0, 1.0).unwrap()
@@ -55,14 +55,6 @@ test "enhanced paint fails before native staging including mixed and oversized t
       1,
       quad,
       @scene.Gradient(gradient),
-      identity,
-      1.0,
-      None,
-    ).unwrap(),
-    @scene.SceneItem::paint(
-      1,
-      rounded,
-      @scene.FloatSolid(start),
       identity,
       1.0,
       None,
@@ -109,74 +101,91 @@ test "enhanced paint fails before native staging including mixed and oversized t
 }
 
 ///|
-test "image paint fails atomically before native staging and host checks" {
+test "the macOS scene backend selects the lowest compatible ABI" {
   let viewport = @primitives.Rect::new(0.0, 0.0, 100.0, 80.0).unwrap()
-  let outside = @primitives.Rect::new(200.0, 200.0, 1.0, 1.0).unwrap()
-  let color = @primitives.Color::rgba(12, 34, 56, 255).unwrap()
   let identity = @scene.AffineTransform::identity()
-  let metadata = @scene.ImageData::new(
-    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", 2, 2, 2,
+  let color = @primitives.Color::rgba(255, 255, 255, 255).unwrap()
+  let red = @primitives.FloatColor::rgba(1.0, 0.0, 0.0, 1.0).unwrap()
+  let rounded = @scene.SceneItem::paint(
+    1,
+    @scene.PaintShape::rounded_quad(viewport, 8.0).unwrap(),
+    @scene.FloatSolid(red),
+    identity,
+    1.0,
+    None,
   ).unwrap()
-  let resource = @scene.SceneResource::image(7, metadata)
-  let quad = @scene.SceneItem::quad(1, viewport, color, identity, 1.0, None).unwrap()
-  let text = @scene.SceneItem::text(
+  let image = @scene.SceneItem::image(
     2,
+    7,
+    0,
     viewport,
-    "Hi",
+    viewport,
+    identity,
+    1.0,
+    None,
+  ).unwrap()
+  let styled = @scene.SceneItem::styled_text_run(
+    3,
+    viewport,
+    @primitives.Point::new(0.0, 0.0).unwrap(),
+    "DSH",
+    "sans",
     12.0,
+    700,
     color,
     identity,
     1.0,
     None,
   ).unwrap()
-  let images = [
-    @scene.SceneItem::image(3, 7, 0, viewport, viewport, identity, 1.0, None).unwrap(),
-    // Public construction and invisible images must never bypass the gate.
-    @scene.ImageItem(
-      id=3,
-      resource_id=7,
-      frame_index=1,
-      bounds=viewport,
-      image_bounds=viewport,
-      transform=identity,
-      opacity=0.0,
-      clip_chain_id=None,
-    ),
-    @scene.SceneItem::image(3, 7, 0, viewport, viewport, identity, 1.0, Some(7)).unwrap(),
-  ]
+  let metadata = @scene.ImageData::new(
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", 2, 2, 1,
+  ).unwrap()
+  let resources = [@scene.SceneResource::image(7, metadata)]
+  assert_eq(
+    scene_render_abi(
+      @scene.SceneSnapshot::new(viewport, 1.0, [], [], []).unwrap(),
+      "present",
+    ).unwrap(),
+    1,
+  )
+  assert_eq(
+    scene_render_abi(
+      @scene.SceneSnapshot::new(viewport, 1.0, [], [], [rounded]).unwrap(),
+      "present",
+    ).unwrap(),
+    4,
+  )
+  assert_eq(
+    scene_render_abi(
+      @scene.SceneSnapshot::new(viewport, 1.0, resources, [], [rounded, image]).unwrap(),
+      "present",
+    ).unwrap(),
+    5,
+  )
+  assert_eq(
+    scene_render_abi(
+      @scene.SceneSnapshot::new(viewport, 1.0, resources, [], [
+        rounded, image, styled,
+      ]).unwrap(),
+      "present",
+    ).unwrap(),
+    6,
+  )
+}
+
+///|
+test "image ingress rejects invalid dimensions and length before checking host" {
   let host : Host = { marker: -1, text: Ref(text_input_owner()), }
-  for image in images {
-    let overloaded : Array[@scene.SceneItem] = []
-    for i = 0; i < 1025; i = i + 1 {
-      overloaded.push(text)
-    }
-    overloaded.push(image)
-    for
-      items in [
-        [image],
-        [quad, image],
-        [text, image],
-        [image, text],
-        overloaded,
-      ] {
-      let snapshot = @scene.SceneSnapshot::new(
-        viewport,
-        1.0,
-        [resource],
-        [@scene.ClipChain::new(7, [outside])],
-        items,
-      ).unwrap()
-      // The stopped host must not be checked before image capability rejection.
-      match host.present(@platform.WindowId::new(-1), snapshot) {
-        Ok(_) => fail("image paint reached legacy native presentation")
-        Err(error) => {
-          assert_eq(
-            error.code().label(),
-            @diagnostics.UnsupportedCapability.label(),
-          )
-          assert_eq(error.operation(), "present")
-        }
-      }
-    }
-  }
+  assert_eq(
+    host.upload_image(7UL, 0, 0, 2, b"").unwrap_err().code().label(),
+    @diagnostics.InvalidInput.label(),
+  )
+  assert_eq(
+    host.upload_image(7UL, 0, 1, 1, b"").unwrap_err().code().label(),
+    @diagnostics.InvalidInput.label(),
+  )
+  assert_eq(
+    host.upload_image(7UL, 0, 16384, 16384, b"").unwrap_err().code().label(),
+    @diagnostics.ResourceExhausted.label(),
+  )
 }

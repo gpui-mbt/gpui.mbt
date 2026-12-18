@@ -22,6 +22,9 @@ int32_t gpui_macos_text_measure_v1(int32_t abi, const uint8_t *text,
 int32_t gpui_macos_text_raster_v1(const uint8_t *text, int32_t text_length,
                                   double font_size_px, double scale,
                                   GpuiMacosTextMask *output);
+int32_t gpui_macos_text_raster_styled_v1(const uint8_t *text, int32_t text_length,
+    const uint8_t *family, int32_t family_length, int32_t weight, double font_size_px,
+    double scale, GpuiMacosTextMask *output);
 void gpui_macos_text_raster_free(GpuiMacosTextMask *mask);
 
 #endif

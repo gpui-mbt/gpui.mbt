@@ -139,17 +139,183 @@ pub fn Host::present(
   window : @platform.WindowId,
   snapshot : @scene.SceneSnapshot,
 ) -> Result[Unit, @diagnostics.FrameworkError] {
-  // Reject enhanced paint before host checks, JSON allocation, or native FFI.
-  let snapshot = match snapshot.legacy_v1_subset() {
-    Ok(legacy) => legacy
-    Err(_) => return Err(error(@diagnostics.UnsupportedCapability, "present"))
+  self.present_scene(window, snapshot, false, "present")
+}
+
+///|
+fn scene_render_abi(
+  snapshot : @scene.SceneSnapshot,
+  operation : String,
+) -> Result[Int32, @diagnostics.FrameworkError] {
+  if snapshot.schema_version() != 1 {
+    return Err(error(@diagnostics.UnsupportedCapability, operation))
+  }
+  let mut abi = if snapshot.resources().is_empty() { 1 } else { 5 }
+  for item in snapshot.items() {
+    match item {
+      @scene.PaintItem(shape~, fill~, ..) => {
+        match (shape, fill) {
+          (
+            @scene.RoundedQuad(..)
+            | @scene.RoundedBorder(..),
+            @scene.FloatSolid(_),
+          ) => ()
+          _ => return Err(error(@diagnostics.UnsupportedCapability, operation))
+        }
+        if shape.validate() is Err(_) || fill.validate() is Err(_) {
+          return Err(error(@diagnostics.InvalidInput, operation))
+        }
+        abi = abi.max(4)
+      }
+      @scene.ImageItem(..) => abi = abi.max(5)
+      @scene.StyledTextRunItem(font_family~, font_weight~, ..) => {
+        if font_family.is_empty() || font_weight < 1 || font_weight > 1000 {
+          return Err(error(@diagnostics.InvalidInput, operation))
+        }
+        abi = 6
+      }
+      _ => ()
+    }
+  }
+  Ok(abi)
+}
+
+///|
+fn Host::present_scene(
+  self : Host,
+  window : @platform.WindowId,
+  scene : @scene.SceneSnapshot,
+  capture : Bool,
+  operation : String,
+) -> Result[Unit, @diagnostics.FrameworkError] {
+  let abi = match scene_render_abi(scene, operation) {
+    Ok(abi) => if capture { 6 } else { abi }
+    Err(error) => return Err(error)
   }
   match self.check() {
     Err(error) => return Err(error)
     Ok(_) => ()
   }
-  let bytes = @utf8.encode(snapshot.canonical_json())
-  status(call(9, window.value(), 0.0, 0.0, bytes, bytes.length()), "present")
+  let bytes = @utf8.encode(scene.canonical_json())
+  if bytes.length() > 16777216 {
+    return Err(error(@diagnostics.ResourceExhausted, operation))
+  }
+  if abi == 1 {
+    status(call(9, window.value(), 0.0, 0.0, bytes, bytes.length()), operation)
+  } else {
+    status(
+      native_present_scene(
+        self.marker,
+        window.value(),
+        abi,
+        if capture {
+          1
+        } else {
+          0
+        },
+        bytes,
+        bytes.length(),
+      ),
+      operation,
+    )
+  }
+}
+
+///|
+/// Upload or replace a straight-alpha RGBA8 image frame. The host owns a copy
+/// until it is released, including across explicit renderer recreation.
+pub fn Host::upload_image(
+  self : Host,
+  resource_id : UInt64,
+  frame_index : Int32,
+  width : Int32,
+  height : Int32,
+  rgba : Bytes,
+) -> Result[Unit, @diagnostics.FrameworkError] {
+  let op = "upload_image"
+  if frame_index < 0 ||
+    frame_index >= 256 ||
+    width < 1 ||
+    width > 16384 ||
+    height < 1 ||
+    height > 16384 {
+    return Err(error(@diagnostics.InvalidInput, op))
+  }
+  let size = width.to_int64() * height.to_int64() * 4L
+  if size > 67108864L {
+    return Err(error(@diagnostics.ResourceExhausted, op))
+  }
+  if rgba.length().to_int64() != size {
+    return Err(error(@diagnostics.InvalidInput, op))
+  }
+  match self.check() {
+    Err(error) => return Err(error)
+    Ok(_) => ()
+  }
+  status(
+    native_upload_image(
+      self.marker,
+      resource_id.reinterpret_as_int64(),
+      frame_index,
+      width,
+      height,
+      rgba,
+      rgba.length(),
+    ),
+    op,
+  )
+}
+
+///|
+/// Release every uploaded frame for this resource ID. Missing IDs are a no-op.
+pub fn Host::release_image(
+  self : Host,
+  resource_id : UInt64,
+) -> Result[Unit, @diagnostics.FrameworkError] {
+  match self.check() {
+    Err(error) => return Err(error)
+    Ok(_) => ()
+  }
+  status(
+    native_release_image(self.marker, resource_id.reinterpret_as_int64()),
+    "release_image",
+  )
+}
+
+///|
+/// Present on the AppKit window and copy that completed Metal drawable into a
+/// top-left RGBA8 array. Does not require test hooks or screen permissions.
+pub fn Host::present_and_capture(
+  self : Host,
+  window : @platform.WindowId,
+  snapshot : @scene.SceneSnapshot,
+) -> Result[(Int32, Int32, FixedArray[Byte]), @diagnostics.FrameworkError] {
+  let op = "present_and_capture"
+  match self.present_scene(window, snapshot, true, op) {
+    Err(error) => return Err(error)
+    Ok(_) => ()
+  }
+  let dimensions : FixedArray[Int32] = FixedArray::make(2, 0)
+  match
+    status(native_capture_metrics(self.marker, window.value(), dimensions), op) {
+    Err(error) => return Err(error)
+    Ok(_) => ()
+  }
+  let width = dimensions[0]
+  let height = dimensions[1]
+  let size = width.to_int64() * height.to_int64() * 4L
+  if width <= 0 || height <= 0 || size > 67108864L {
+    return Err(error(@diagnostics.ConversionFailed, op))
+  }
+  let pixels : FixedArray[Byte] = FixedArray::make(size.to_int(), b'\x00')
+  match
+    status(
+      native_capture_copy(self.marker, window.value(), pixels, pixels.length()),
+      op,
+    ) {
+    Err(error) => Err(error)
+    Ok(_) => Ok((width, height, pixels))
+  }
 }
 
 ///|
