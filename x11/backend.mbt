@@ -166,6 +166,38 @@ extern "C" fn native_present_shape(
 ) -> Int32 = "gpui_x11_present_v4"
 
 ///|
+#borrow(data, text)
+extern "C" fn native_present_image(
+  abi : Int32,
+  host : Int32,
+  window : Int32,
+  data : FixedArray[Double],
+  length : Int32,
+  text : Bytes,
+  text_length : Int32,
+) -> Int32 = "gpui_x11_present_v5"
+
+///|
+#borrow(rgba)
+extern "C" fn native_upload_image(
+  host : Int32,
+  resource_id_lo : Int32,
+  resource_id_hi : Int32,
+  frame_index : Int32,
+  width : Int32,
+  height : Int32,
+  rgba : Bytes,
+  length : Int32,
+) -> Int32 = "gpui_x11_upload_image_v1"
+
+///|
+extern "C" fn native_release_image(
+  host : Int32,
+  resource_id_lo : Int32,
+  resource_id_hi : Int32,
+) -> Int32 = "gpui_x11_release_image_v1"
+
+///|
 extern "C" fn native_recover(host : Int32, window : Int32) -> Int32 = "gpui_x11_recover"
 
 ///|
@@ -283,6 +315,61 @@ pub fn Host::stop(self : Host) -> Result[Unit, @diagnostics.FrameworkError] {
       Err(error) => Err(error)
     }
   }
+}
+
+///|
+/// Upload or replace RGBA8 straight-alpha pixel data for an image resource
+/// frame. Pixels are copied on ingress and retained across renderer recovery
+/// until released or the host stops.
+pub fn Host::upload_image(
+  self : Host,
+  resource_id : UInt64,
+  frame_index : Int32,
+  width : Int32,
+  height : Int32,
+  rgba : Bytes,
+) -> Result[Unit, @diagnostics.FrameworkError] {
+  if frame_index < 0 ||
+    frame_index >= 256 ||
+    width < 1 ||
+    width > 16384 ||
+    height < 1 ||
+    height > 16384 {
+    return Err(backend_error(3, "upload_image"))
+  }
+  let expected = width.to_int64() * height.to_int64() * 4L
+  if expected > 67108864L {
+    return Err(backend_error(8, "upload_image"))
+  }
+  if rgba.length().to_int64() != expected {
+    return Err(backend_error(3, "upload_image"))
+  }
+  let lo = (resource_id & 0xFFFFFFFFUL).to_int()
+  let hi = ((resource_id >> 32) & 0xFFFFFFFFUL).to_int()
+  outcome(
+    native_upload_image(
+      self.token,
+      lo,
+      hi,
+      frame_index,
+      width,
+      height,
+      rgba,
+      rgba.length(),
+    ),
+    "upload_image",
+  )
+}
+
+///|
+/// Release all uploaded frames for an image resource ID on this host.
+pub fn Host::release_image(
+  self : Host,
+  resource_id : UInt64,
+) -> Result[Unit, @diagnostics.FrameworkError] {
+  let lo = (resource_id & 0xFFFFFFFFUL).to_int()
+  let hi = ((resource_id >> 32) & 0xFFFFFFFFUL).to_int()
+  outcome(native_release_image(self.token, lo, hi), "release_image")
 }
 
 ///|
@@ -891,20 +978,55 @@ priv struct MixedFrame {
 }
 
 ///|
+fn clamp_unit(value : Double) -> Double {
+  if value < 0.0 {
+    0.0
+  } else if value > 1.0 {
+    1.0
+  } else {
+    value
+  }
+}
+
+///|
 /// Preflight the complete scene before classifying text, allocating records,
-/// or calling FFI. Rejects unsupported paint/image items atomically.
+/// or calling FFI. Rejects unsupported paint/resource items atomically.
 fn preflight_supported_scene(
   snapshot : @scene.SceneSnapshot,
-) -> Result[(Bool, Bool, Bool), @diagnostics.FrameworkError] {
-  if snapshot.schema_version() != 1 || snapshot.resources().length() != 0 {
+) -> Result[(Bool, Bool, Bool, Bool), @diagnostics.FrameworkError] {
+  if snapshot.schema_version() != 1 {
     return Err(backend_error(1, "present"))
+  }
+  let resources = snapshot.resources()
+  for resource in resources {
+    if resource.image_data() is None {
+      return Err(backend_error(1, "present"))
+    }
   }
   let mut has_text = false
   let mut has_origin = false
   let mut has_shape = false
+  let mut has_image = false
   for item in snapshot.items() {
     match item {
-      @scene.ImageItem(..) => return Err(backend_error(1, "present"))
+      @scene.ImageItem(resource_id~, frame_index~, ..) => {
+        let mut found = false
+        for resource in resources {
+          if resource.id() == resource_id {
+            match resource.image_data() {
+              Some(data) =>
+                if frame_index >= 0 && frame_index < data.frame_count() {
+                  found = true
+                }
+              None => ()
+            }
+          }
+        }
+        if !found {
+          return Err(backend_error(3, "present"))
+        }
+        has_image = true
+      }
       @scene.PaintItem(shape~, fill~, ..) =>
         match (shape, fill) {
           (
@@ -932,7 +1054,7 @@ fn preflight_supported_scene(
       @scene.QuadItem(..) => ()
     }
   }
-  Ok((has_text, has_origin, has_shape))
+  Ok((has_text, has_origin, has_shape, has_image))
 }
 
 ///|
@@ -987,13 +1109,14 @@ fn write_record_common(
 }
 
 ///|
-/// Private v2/v3/v4 records preserve ordered items and separately borrow one
-/// UTF-8 blob. Local text clipping and SDF rounded shapes are implemented by
-/// the native raster path.
+/// Private v2/v3/v4/v5 records preserve ordered items and separately borrow one
+/// UTF-8 blob. Local text clipping, SDF rounded shapes, and RGBA8 image quads
+/// are implemented by the native raster path.
 fn mixed_frame_data(
   snapshot : @scene.SceneSnapshot,
 ) -> Result[MixedFrame, @diagnostics.FrameworkError] {
-  let (_, has_origin, has_shape) = match preflight_supported_scene(snapshot) {
+  let (_, has_origin, has_shape, has_image) = match
+    preflight_supported_scene(snapshot) {
     Ok(flags) => flags
     Err(error) => return Err(error)
   }
@@ -1002,7 +1125,15 @@ fn mixed_frame_data(
   if items.length() > 100000 {
     return Err(backend_error(8, "present"))
   }
-  let stride = if has_shape { 27 } else if has_origin { 25 } else { 23 }
+  let stride = if has_image {
+    34
+  } else if has_shape {
+    27
+  } else if has_origin {
+    25
+  } else {
+    23
+  }
   let data = FixedArray::make(5 + items.length() * stride, 0.0)
   data[0] = viewport.left()
   data[1] = viewport.top()
@@ -1015,7 +1146,83 @@ fn mixed_frame_data(
   for index = 0; index < items.length(); index = index + 1 {
     let offset = 5 + index * stride
     match items[index] {
-      @scene.ImageItem(..) => return Err(backend_error(1, "present"))
+      @scene.ImageItem(
+        resource_id~,
+        frame_index~,
+        bounds~,
+        image_bounds~,
+        transform~,
+        opacity~,
+        clip_chain_id~,
+        ..
+      ) => {
+        data[offset] = 5.0
+        let bw = bounds.size().width()
+        let bh = bounds.size().height()
+        let (draw_rect, u0, v0, u1, v1) = if bw > 0.0 && bh > 0.0 {
+          match bounds.intersection(image_bounds) {
+            Some(draw) =>
+              if draw.size().width() > 0.0 && draw.size().height() > 0.0 {
+                let ru0 = clamp_unit((draw.left() - bounds.left()) / bw)
+                let rv0 = clamp_unit((draw.top() - bounds.top()) / bh)
+                let ru1 = clamp_unit((draw.right() - bounds.left()) / bw)
+                let rv1 = clamp_unit((draw.bottom() - bounds.top()) / bh)
+                (
+                  draw,
+                  ru0,
+                  rv0,
+                  if ru1 < ru0 { ru0 } else { ru1 },
+                  if rv1 < rv0 { rv0 } else { rv1 },
+                )
+              } else {
+                (
+                  @primitives.Rect::new(bounds.left(), bounds.top(), 0.0, 0.0).unwrap(),
+                  0.0,
+                  0.0,
+                  0.0,
+                  0.0,
+                )
+              }
+            None =>
+              (
+                @primitives.Rect::new(bounds.left(), bounds.top(), 0.0, 0.0).unwrap(),
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+              )
+          }
+        } else {
+          (
+            @primitives.Rect::new(bounds.left(), bounds.top(), 0.0, 0.0).unwrap(),
+            0.0,
+            0.0,
+            0.0,
+            0.0,
+          )
+        }
+        write_record_common(
+          data,
+          offset,
+          viewport,
+          chains,
+          draw_rect,
+          255.0,
+          255.0,
+          255.0,
+          255.0,
+          transform,
+          opacity,
+          clip_chain_id,
+        )
+        data[offset + 27] = (resource_id & 0xFFFFFFFFUL).to_double()
+        data[offset + 28] = ((resource_id >> 32) & 0xFFFFFFFFUL).to_double()
+        data[offset + 29] = frame_index.to_double()
+        data[offset + 30] = u0
+        data[offset + 31] = v0
+        data[offset + 32] = u1
+        data[offset + 33] = v1
+      }
       @scene.PaintItem(shape~, fill~, transform~, opacity~, clip_chain_id~, ..) =>
         match (shape, fill) {
           (@scene.RoundedQuad(bounds~, radius~), @scene.FloatSolid(color)) => {
@@ -1199,7 +1406,9 @@ fn mixed_frame_data(
     }
   }
   Ok({
-    abi: if has_shape {
+    abi: if has_image {
+      5
+    } else if has_shape {
       4
     } else if has_origin {
       3
@@ -1217,11 +1426,12 @@ pub fn Host::present(
   window : @platform.WindowId,
   snapshot : @scene.SceneSnapshot,
 ) -> Result[Unit, @diagnostics.FrameworkError] {
-  let (has_text, _, has_shape) = match preflight_supported_scene(snapshot) {
+  let (has_text, _, has_shape, has_image) = match
+    preflight_supported_scene(snapshot) {
     Ok(flags) => flags
     Err(error) => return Err(error)
   }
-  if !has_text && !has_shape {
+  if !has_text && !has_shape && !has_image {
     match frame_data(snapshot) {
       Err(error) => Err(error)
       Ok(data) =>
@@ -1245,7 +1455,17 @@ pub fn Host::present(
     match mixed_frame_data(snapshot) {
       Err(error) => Err(error)
       Ok(frame) => {
-        let status = if frame.abi == 4 {
+        let status = if frame.abi == 5 {
+          native_present_image(
+            5,
+            self.token,
+            window.value().to_int(),
+            frame.data,
+            frame.data.length(),
+            frame.text,
+            frame.text.length(),
+          )
+        } else if frame.abi == 4 {
           native_present_shape(
             4,
             self.token,
