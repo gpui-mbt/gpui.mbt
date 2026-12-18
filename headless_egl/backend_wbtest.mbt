@@ -101,7 +101,14 @@ test "headless_egl multi-window present_and_capture rounded quad image and style
   ).unwrap()
   let img_rect = @primitives.Rect::new(90.0, 20.0, 40.0, 40.0).unwrap()
   let img_item = @scene.SceneItem::image(
-    2UL, img_id, 0, img_rect, img_rect, identity, 1.0, None,
+    2UL,
+    img_id,
+    0,
+    img_rect,
+    img_rect,
+    identity,
+    1.0,
+    None,
   ).unwrap()
   let snap1 = @scene.SceneSnapshot::new(
     @primitives.Rect::new(0.0, 0.0, 160.0, 90.0).unwrap(),
