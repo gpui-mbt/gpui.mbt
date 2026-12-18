@@ -889,7 +889,8 @@ fn scene_snapshot(
               @scene.ImageItem(..)
               | @scene.PaintItem(..)
               | @scene.TextItem(..)
-              | @scene.TextRunItem(..) => return Err(SceneSnapshotFailed)
+              | @scene.TextRunItem(..)
+              | @scene.StyledTextRunItem(..) => return Err(SceneSnapshotFailed)
               @scene.QuadItem(id~, bounds~, color~, transform~, opacity~, ..) => {
                 let hover_transform = if model.hover_id == Some(id) {
                   match

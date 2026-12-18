@@ -409,7 +409,7 @@ test "more than 256 text items serialize up to 4096 limit" {
   for i = 0; i < 300; i = i + 1 {
     items.push(
       @scene.SceneItem::text(
-        i + 1,
+        (i + 1).to_uint64(),
         bounds,
         "A",
         12.0,
