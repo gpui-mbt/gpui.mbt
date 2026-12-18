@@ -15,7 +15,7 @@ fn rgba_at(
 }
 
 ///|
-fn expect_ok[T](
+fn[T] expect_ok(
   result : Result[T, @diagnostics.FrameworkError],
   context : String,
 ) -> T raise {
