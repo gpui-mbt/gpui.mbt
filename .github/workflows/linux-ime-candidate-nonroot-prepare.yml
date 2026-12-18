@@ -1,0 +1,229 @@
+name: Linux IME candidate nonroot preparation
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+    paths:
+      - .github/workflows/linux-ime-candidate-nonroot-prepare.yml
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    if: github.run_attempt == 1 && github.repository == 'gpui-mbt/gpui.mbt' && github.event.pull_request.head.repo.full_name == github.repository && github.event.number == 307 && github.event.pull_request.draft == true && github.event.pull_request.head.ref == 'test/linux-ime-candidate-selection-evidence'
+    runs-on: ubuntu-24.04
+    container: debian:13@sha256:4c25275446ca371766b8b093c696782eabce06263fccacb8d5d813b3dc44b308
+    timeout-minutes: 30
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+      LC_ALL: C.UTF-8
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install build tools from a fixed signed Debian snapshot
+        run: |
+          cat >/usr/sbin/policy-rc.d <<'POLICY'
+          #!/bin/sh
+          exit 101
+          POLICY
+          chmod 0755 /usr/sbin/policy-rc.d
+          printf '%s\n' 'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20261028T000000Z trixie main' > /tmp/ime-build.list
+          opts=(-o Dir::Etc::sourcelist=/tmp/ime-build.list -o Dir::Etc::sourceparts=-)
+          apt-get "${opts[@]}" update
+          apt-get "${opts[@]}" install -y --no-install-recommends ca-certificates curl git build-essential pkg-config \
+            python3 python3-pil dbus-bin dbus-daemon fontconfig fonts-noto-cjk=1:20240730+repack1-1 libnotify4 libgtk-3-0t64 libgtk2.0-0t64 libgspell-1-3 \
+            gir1.2-gtk-3.0 gir1.2-ibus-1.0 libunwind8 libgl1 x11-xkb-utils libegl1 libgles2 \
+            libgl1-mesa-dri libgbm1 libx11-6 libxtst6 libxfont2 libxrender1 libxext6 libxfixes3 \
+            libxau6 libxdmcp6 libpixman-1-0 libepoxy0 libdrm2 libudev1 libinput10 libxcb1 libxcb-xkb1=1.17.0-2+b1 \
+            libxcursor1 libxkbcommon0 libwayland-client0 libwayland-server0 libwayland-cursor0 \
+            libwayland-egl1 imagemagick tesseract-ocr patch xz-utils
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: b0ad83711506b2f1a931a29ceccb3af66ed970b3
+          persist-credentials: false
+      - name: Reconstruct the existing candidate as the proposed native UID without launching it
+        run: |
+          C=b0ad83711506b2f1a931a29ceccb3af66ed970b3
+          T=9d3b464a76ad188e47b55e259043e083ade2c4ff
+          test "$(id -u)" = 0
+          test -x /usr/bin/setpriv
+          dpkg-query -S -- /usr/bin/setpriv | grep -Fx 'util-linux: /usr/bin/setpriv'
+          test "$(realpath -- "$RUNNER_TEMP")" = /__w/_temp
+          repo="$(realpath -- "$GITHUB_WORKSPACE")"
+          root=/__w/_temp/gpui-ime-owned
+          raw=/__w/_temp/ime-candidate-output
+          export_root=/__w/_temp/ime-nonroot-receipt
+          trusted_home=/__w/_temp/ime-nonroot-root-home
+          mkdir -m 0700 -- "$root" "$raw" "$export_root" "$trusted_home"
+          raw_inode="$(stat -c '%d:%i' -- "$raw")"
+          root_git=(env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 HOME="$trusted_home" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null /usr/bin/git)
+          test "$("${root_git[@]}" -c "safe.directory=$repo" -C "$repo" rev-parse HEAD)" = "$C"
+          test "$("${root_git[@]}" -c "safe.directory=$repo" -C "$repo" rev-parse 'HEAD^{tree}')" = "$T"
+          run_owned=(env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 HOME="$root" RUNNER_TEMP=/__w/_temp PYTHONDONTWRITEBYTECODE=1 /usr/bin/setpriv --reuid=10001 --regid=10001 --clear-groups --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs)
+          # The root runner creates and transfers the exact checked-out source
+          # as a fresh local repository; no credential-bearing config is copied.
+          "${root_git[@]}" -c "safe.directory=$repo" -c core.hooksPath=/dev/null \
+            clone --no-local --no-checkout --depth 1 -- "$repo" "$root/source"
+          test "$("${root_git[@]}" -C "$root/source" rev-parse HEAD)" = "$C"
+          test "$("${root_git[@]}" -C "$root/source" rev-parse 'HEAD^{tree}')" = "$T"
+          chown -R --no-dereference 10001:10001 "$root/source"
+          chown 10001:10001 "$root" "$raw"
+          "${run_owned[@]}" /bin/bash -Eeuo pipefail -s -- "$root" "$raw" "$C" "$T" <<'OWNED'
+          root=$1; raw=$2; commit=$3; tree=$4
+          # Never widen a runner directory's permissions when traversal fails.
+          test -x /__w/_temp && test -w "$root" && test -w "$raw"
+          test "$(id -u):$(id -g):$(id -G)" = 10001:10001:10001
+          grep -Eq '^NoNewPrivs:[[:space:]]+1$' /proc/self/status
+          for capability in CapInh CapPrm CapEff CapBnd CapAmb; do
+            grep -Eq "^${capability}:[[:space:]]+0000000000000000$" /proc/self/status
+          done
+          cd "$root"
+          git -c core.hooksPath=/dev/null -C "$root/source" checkout --detach "$commit"
+          test "$(git -C "$root/source" rev-parse HEAD)" = "$commit"
+          test "$(git -C "$root/source" rev-parse 'HEAD^{tree}')" = "$tree"
+          test -z "$(git -C "$root/source" status --porcelain)"
+          python3 "$root/source/infra/linux-desktop/wayland-ime/prepare_hosted_candidate.py" --source "$root/source" --out "$raw" --hosted-v2
+          python3 - "$root" "$raw" "$commit" "$tree" <<'PY'
+          import hashlib, json, os, pathlib, stat, subprocess, sys
+          anchor, raw = map(pathlib.Path, sys.argv[1:3])
+          root = anchor/'closure'
+          digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
+          for p in (anchor, root, raw, anchor/'source'):
+              assert p.resolve() == p and p.stat().st_uid == p.stat().st_gid == 10001
+          core = root/'profile/moon/lib/core'
+          db = core/'_build/.moon_db'
+          assert db.resolve() == db and db.is_file()
+          rows = []
+          for p in sorted(core.rglob('*')):
+              rel = p.relative_to(core).as_posix()
+              if p == db:
+                  continue
+              st = p.lstat()
+              if stat.S_ISLNK(st.st_mode):
+                  rows.append([rel,'link',os.readlink(p)])
+              elif stat.S_ISREG(st.st_mode):
+                  rows.append([rel,'file',digest(p)])
+              elif not stat.S_ISDIR(st.st_mode):
+                  raise RuntimeError('unrecognized core path type')
+          assert rows
+          sys.dont_write_bytecode = True
+          desktop = anchor/'source/infra/linux-desktop'
+          sys.path.insert(0,str(desktop))
+          from build_manifest import tree_digest
+          shape = json.loads((desktop/'wayland-ime/recovery/recipe.lock.json').read_text())
+          def read_fixed(directory,names):
+              result = {}
+              for name in sorted(names):
+                  p = directory/name
+                  if directory not in p.resolve().parents or not stat.S_ISREG(p.lstat().st_mode):
+                      raise RuntimeError('unexpected fixed profile file')
+                  result[name] = digest(p)
+              return result
+          prefix = root/'profile/prefix'
+          field = root/'app-build/field-build.json'
+          p_receipt = json.loads((raw/'prepare-receipt.json').read_text())
+          i_receipt = json.loads((raw/'execution-inventory.json').read_text())
+          def require(value, message):
+              if not value:
+                  raise RuntimeError(message)
+          require(digest(field)==p_receipt['field_build_sha256']==i_receipt['build_audit']['field_manifest_sha256'],
+                  'projection must use the validated exact build manifest')
+          runtime = json.loads(field.read_text())['runtime']
+          require(runtime['compiler_command'] in (['cc'],['/usr/bin/cc'])
+                  and runtime['pkg_config_command'] in (['pkg-config'],['/usr/bin/pkg-config']),
+                  'unexpected command name or wrapper')
+          # Use existing recovery recipe's exact role/path shape, not old hashes.
+          projected = {}
+          host_tool_owners = {}
+          for row in runtime['files']:
+              role = row.get('role','')
+              if not role.startswith('tool:'):
+                  continue
+              name = role.removeprefix('tool:')
+              require(name in shape['build_tools'] and name not in projected,'unexpected or duplicate tool role')
+              spec = shape['build_tools'][name]
+              location = spec['location']
+              key = 'relative_path' if location=='profile' else 'path'
+              path = (root/'profile'/spec[key]) if location=='profile' else pathlib.Path(spec[key])
+              canonical = path.resolve(strict=True)
+              require(canonical==pathlib.Path(row['path']) and canonical.is_file(),'unexpected captured tool path')
+              with canonical.open('rb') as f:
+                  sha = hashlib.file_digest(f,'sha256').hexdigest()
+              require(canonical.stat().st_size==row['size'] and sha==row['sha256'],'captured tool file identity changed')
+              projected[name] = {'location':location,key:spec[key],'sha256':sha}
+              if location=='host':
+                  result = subprocess.run(['/usr/bin/dpkg-query','-S','--',str(canonical)],
+                      capture_output=True,text=True,check=True,timeout=5)
+                  found = {}
+                  for line in result.stdout.splitlines():
+                      owner,sep,owned_path = line.partition(': ')
+                      if sep and owned_path==str(canonical):
+                          for package in owner.split(', '):
+                              require(package in i_receipt['host_packages'],'unattested build tool package')
+                              found[package]=i_receipt['host_packages'][package]
+                  require(found,'missing exact Debian build tool ownership')
+                  host_tool_owners[name]=found
+          require(set(projected)==set(shape['build_tools']) and len(projected)==8,'incomplete build-tool projection')
+          result = dict(schema='gpui-hosted-nonroot-prepare-v1', source_commit=sys.argv[3],
+              source_tree=sys.argv[4], uid=os.getuid(), gid=os.getgid(), groups=os.getgroups(),
+              no_new_privs=True, zero_capability_sets=['CapInh','CapPrm','CapEff','CapBnd','CapAmb'], logical_root=str(root), native_status='NOT_RUN', approved_for_execution=False,
+              prepare_receipt_sha256=digest(raw/'prepare-receipt.json'),
+              execution_inventory_sha256=digest(raw/'execution-inventory.json'),
+              compiled_core_products_sha256=hashlib.sha256(json.dumps(rows,separators=(',',':'),ensure_ascii=False).encode()).hexdigest(),
+              raw_core_db_sha256=digest(db), observed_prefix_tree_sha256=tree_digest(prefix),
+              observed_build_tools=projected, observed_host_build_tool_owners=host_tool_owners,
+              observed_fixed_prefix_files=read_fixed(prefix,shape['fixed_prefix_files']),
+              observed_fixed_config_files=read_fixed(root/'profile',shape['fixed_config_files']),
+              observed_generated_ibus_files=read_fixed(root/'profile/config/ibus/component',shape['generated_component_names']))
+          (raw/'nonroot-prepare.json').write_text(json.dumps(result,sort_keys=True,indent=2)+'\n')
+          PY
+          OWNED
+          # Root-owned staging is never transferred to the builder. Do not run
+          # commands from the builder, ingest other files, or stage symlinks.
+          env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 HOME="$trusted_home" /usr/bin/python3 -I - "$raw" "$export_root" "$raw_inode" <<'PY'
+          import hashlib,json,os,pathlib,stat,sys
+          src,dst=map(pathlib.Path,sys.argv[1:3])
+          flags=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW
+          names={'prepare-receipt.json','execution-inventory.json','nonroot-prepare.json'}
+          sfd,dfd=(os.open(p,flags) for p in (src,dst))
+          initial=os.fstat(sfd)
+          target=os.fstat(dfd)
+          assert f'{initial.st_dev}:{initial.st_ino}'==sys.argv[3] and initial.st_uid==initial.st_gid==10001
+          assert target.st_uid==target.st_gid==0 and stat.S_IMODE(target.st_mode)==0o700
+          assert not os.listdir(dfd) and set(os.listdir(sfd))==names|{'linux_text_field.elf'}
+          payload={}
+          def identity(st):
+              return st.st_dev,st.st_ino,st.st_uid,st.st_nlink,st.st_size,st.st_mtime_ns,st.st_ctime_ns
+          for name in sorted(names):
+              entry=os.stat(name,dir_fd=sfd,follow_symlinks=False)
+              with os.fdopen(os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=sfd),'rb') as f:
+                  st=os.fstat(f.fileno())
+                  if (not stat.S_ISREG(st.st_mode) or st.st_uid!=10001 or st.st_nlink!=1
+                      or identity(st)!=identity(entry) or not 0<st.st_size<1_000_000):
+                      raise RuntimeError('unexpected bounded receipt member')
+                  payload[name]=f.read(1_000_001)
+                  if len(payload[name])!=st.st_size or identity(os.fstat(f.fileno()))!=identity(st):
+                      raise RuntimeError('unstable bounded receipt bytes')
+                  if identity(os.stat(name,dir_fd=sfd,follow_symlinks=False))!=identity(st):
+                      raise RuntimeError('receipt member replaced before staging')
+              data=json.loads(payload[name])
+              if data.get('native_status')!='NOT_RUN' or data.get('approved_for_execution') is not False:
+                  raise RuntimeError('non-prepare evidence')
+          assert set(os.listdir(sfd))==names|{'linux_text_field.elf'}
+          assert os.stat(src,follow_symlinks=False).st_ino==initial.st_ino
+          report=json.loads(payload['nonroot-prepare.json'])
+          for field,name in [('prepare_receipt_sha256','prepare-receipt.json'),('execution_inventory_sha256','execution-inventory.json')]:
+              assert report[field]==hashlib.sha256(payload[name]).hexdigest()
+          for name,body in payload.items():
+              fd=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600,dir_fd=dfd)
+              with os.fdopen(fd,'wb') as f: f.write(body)
+          assert set(os.listdir(dfd))==names
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: success()
+        with:
+          name: linux-ime-nonroot-prepare-${{ github.sha }}
+          path: ${{ runner.temp }}/ime-nonroot-receipt
+          retention-days: 7
+          if-no-files-found: error

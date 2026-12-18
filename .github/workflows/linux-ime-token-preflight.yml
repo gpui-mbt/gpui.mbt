@@ -1,0 +1,166 @@
+name: Linux IME exact GitHub token preflight (no native)
+on:
+  pull_request:
+    types: [synchronize]
+    paths:
+      - .github/workflows/linux-ime-token-preflight.yml
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+jobs:
+  token-preflight:
+    if: github.repository == 'gpui-mbt/gpui.mbt' && github.run_attempt == 1 && github.actor_id == '14793610' && github.event.number == 307 && github.event.pull_request.draft == true && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'test/linux-ime-candidate-selection-evidence'
+    runs-on: ubuntu-24.04
+    container: debian:13@sha256:4c25275446ca371766b8b093c696782eabce06263fccacb8d5d813b3dc44b308
+    timeout-minutes: 5
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Install only the bounded HTTPS probe prerequisites
+        run: |
+          printf '#!/bin/sh\nexit 101\n' >/usr/sbin/policy-rc.d
+          chmod 0755 /usr/sbin/policy-rc.d
+          printf '%s\n' 'deb [check-valid-until=no] http://snapshot.debian.org/archive/debian/20261028T000000Z trixie main' > /tmp/ime-token-probe.list
+          opts=(-o Dir::Etc::sourcelist=/tmp/ime-token-probe.list -o Dir::Etc::sourceparts=-)
+          apt-get "${opts[@]}" update
+          apt-get "${opts[@]}" install -y --no-install-recommends ca-certificates python3
+      - name: Read actual GitHub proof and ZIP digests, never start a display
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          /usr/bin/python3 -I - <<'PY'
+          import hashlib, http.client, json, os, pathlib, re, sys, time
+          from urllib.parse import urlsplit
+
+          REPO='gpui-mbt/gpui.mbt'
+          BASE='/repos/'+REPO
+          RID=1402063703
+          OWNER=14793610
+          BRANCH='test/linux-ime-candidate-selection-evidence'
+          WORKFLOW='.github/workflows/linux-ime-token-preflight.yml'
+          PREVIOUS='1989b42bf08d0e44bc34f63d2893ed436364e452'
+          PREPARED=[
+           ('P',50325765501,17240835607,'7af1a62cacf225e8cb4334c5003a2170f73aada495bdd67de56d299ca6a395fc','b0ad83711506b2f1a931a29ceccb3af66ed970b3',2055908),
+           ('A',50329949720,17242111927,'93cfc1025ce6947c863a4cbd436e5f130f8d71af742cadc595f8bae8518243bd','5379289ebf5edbc35b63531779a11acb983e43da',29380),
+           ('B',50332778083,17242049964,'1c7e0e5445da2fb89bf3c402b127db3dbb5ee27572df1c2fdb44c08166d33496',PREVIOUS,29935),
+          ]
+
+          def need(ok,reason):
+              if not ok:
+                  raise RuntimeError(reason)
+
+          def https(host,path,headers,cap,codes,redirect=False):
+              c=http.client.HTTPSConnection(host,timeout=3)
+              try:
+                  c.request('GET',path,headers=headers)
+                  r=c.getresponse()
+                  need(r.status in codes,'unexpected_http_status')
+                  if redirect:
+                      return r.getheader('Location','')
+                  length=r.getheader('Content-Length')
+                  if length is not None:
+                      need(int(length)<=cap,'response_too_large')
+                  b=r.read(cap+1)
+                  need(len(b)<=cap,'response_too_large')
+                  return b
+              finally:
+                  c.close()
+
+          def matching_repo(repo):
+              return repo.get('id')==RID and repo.get('full_name')==REPO
+
+          def main(out):
+              need(not any(k in os.environ for k in ('DISPLAY','WAYLAND_DISPLAY','XAUTHORITY','WAYLAND_SOCKET','DBUS_SESSION_BUS_ADDRESS')),
+                   'unexpected_display_or_session')
+              token=os.environ.pop('GH_TOKEN','')
+              need(bool(token),'missing_scoped_job_token')
+              e=os.environ
+              deadline=time.monotonic()+75
+              headers={'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json',
+                       'User-Agent':'gpui-private-native-review','X-GitHub-Api-Version':'2022-11-28'}
+              def api(path):
+                  need(time.monotonic()<deadline,'preflight_deadline')
+                  return json.loads(https('api.github.com',BASE+path,headers,1_000_000,(200,)))
+              out['stage']='event'
+              event_path=pathlib.Path(e['GITHUB_EVENT_PATH'])
+              need(event_path.stat().st_size<=1_000_000,'oversized_platform_event')
+              event=json.loads(event_path.read_bytes())
+              head=event['pull_request']['head']['sha']; merge=e['GITHUB_SHA']; workflow_sha=e['GITHUB_WORKFLOW_SHA']
+              rid=e['GITHUB_RUN_ID']
+              need(re.fullmatch('[1-9][0-9]*',rid) is not None and all(re.fullmatch('[0-9a-f]{40}',v) for v in (head,merge,workflow_sha)),
+                   'invalid_platform_identity')
+              need(e['GITHUB_EVENT_NAME']=='pull_request' and e['GITHUB_RUN_ATTEMPT']=='1' and e['GITHUB_ACTOR_ID']==str(OWNER)
+                   and e['GITHUB_WORKFLOW_REF']==REPO+'/'+WORKFLOW+'@refs/pull/307/merge'
+                   and event['action']=='synchronize' and event['number']==307 and event['sender']['id']==OWNER
+                   and event['before']==PREVIOUS and event['after']==head and matching_repo(event['repository']),
+                   'not_exact_authorized_event')
+              out['stage']='live_control_plane'
+              p=api('/pulls/307');h=p['head']
+              need(p['number']==307 and p['state']=='open' and p['draft'] is True and p['merged'] is False
+                   and h['sha']==head and h['ref']==BRANCH and matching_repo(h['repo']),'draft_revoked_or_changed')
+              ref=api('/git/ref/heads/'+BRANCH)
+              need(ref['ref']=='refs/heads/'+BRANCH and ref['object']['type']=='commit' and ref['object']['sha']==head,
+                   'live_ref_changed')
+              attempt=api('/actions/runs/'+rid+'/attempts/1')
+              need(attempt['id']==int(rid) and attempt['run_attempt']==1 and attempt['status']=='in_progress'
+                   and attempt['head_sha']==head and attempt['path']==WORKFLOW and attempt['event']=='pull_request'
+                   and attempt['actor']['id']==OWNER==attempt['triggering_actor']['id']
+                   and matching_repo(attempt['repository']) and matching_repo(attempt['head_repository']),
+                   'wrong_live_run')
+              jobs=api('/actions/runs/'+rid+'/attempts/1/jobs')
+              need(jobs['total_count']==1 and len(jobs['jobs'])==1,'wrong_job_count')
+              job=jobs['jobs'][0]
+              need(job['head_sha']==head and job['run_attempt']==1 and job['run_id']==int(rid) and job['status']=='in_progress'
+                   and job['name']=='token-preflight','wrong_live_job')
+              signed=api('/git/commits/'+head)
+              computed=api('/git/commits/'+merge)
+              need(signed['sha']==head and [i['sha'] for i in signed['parents']]==[PREVIOUS]
+                   and computed['sha']==merge and len(computed['parents'])==2 and computed['parents'][1]['sha']==head,
+                   'wrong_git_ancestry')
+              blobs=[api('/contents/'+WORKFLOW+'?ref='+commit)['sha'] for commit in (head,merge,workflow_sha)]
+              need(len(set(blobs))==1 and re.fullmatch('[0-9a-f]{40}',blobs[0]),'wrong_workflow_blob')
+              out['control_plane']=dict(run_id=int(rid),job_id=job['id'],run_attempt=1,path=attempt['path'],
+                                        head=head,merge=merge,workflow_sha=workflow_sha,workflow_blob=blobs[0],
+                                        merge_base=computed['parents'][0]['sha'])
+              out['artifacts']=[]
+              for label,run_id,aid,sha,prep_head,cap in PREPARED:
+                  out['stage']='artifact_'+label
+                  archived=api(f'/actions/runs/{run_id}/attempts/1')
+                  a=api(f'/actions/artifacts/{aid}')
+                  w=a['workflow_run']
+                  need(archived['id']==run_id and archived['run_attempt']==1 and archived['head_sha']==prep_head
+                       and archived['status']=='completed' and archived['conclusion']=='success'
+                       and matching_repo(archived['repository']) and matching_repo(archived['head_repository'])
+                       and a['id']==aid and a['digest']=='sha256:'+sha and a['expired'] is False
+                       and w['id']==run_id and w['head_sha']==prep_head
+                       and w['repository_id']==RID==w['head_repository_id'],'wrong_archive_provenance')
+                  link=https('api.github.com',BASE+f'/actions/artifacts/{aid}/zip',headers,0,(302,),True)
+                  target=urlsplit(link);host=target.hostname or ''
+                  need(target.scheme=='https' and target.username is None and target.password is None and target.port is None
+                       and bool(re.fullmatch(r'[a-z0-9-]{1,64}\.blob\.core\.windows\.net',host)) and not target.fragment,
+                       'archive_redirect_not_allowlisted')
+                  dest=target.path+('?' + target.query if target.query else '')
+                  # Deliberately no GitHub auth header on storage, and no redirects there.
+                  raw=https(host,dest,{'User-Agent':'gpui-private-native-review'},cap,(200,))
+                  need(len(raw)==cap and raw[:4]==b'PK\x03\x04' and hashlib.sha256(raw).hexdigest()==sha,
+                       'archive_size_or_digest_mismatch')
+                  out['artifacts'].append({'label':label,'artifact_id':aid,'bytes':cap,
+                      'sha256':sha,'redirect_host_class':'azure-blob','storage_authorization_forwarded':False})
+
+          out={'schema':'gpui-ime-token-preflight-v1','native_status':'NOT_RUN','approved_for_execution':False,'stage':'startup'}
+          code=1
+          try:
+              main(out)
+              out.update(status='success',stage='complete')
+              code=0
+          except RuntimeError as err:
+              # Only our bounded enum, never URLs, headers, token, raw responses or traceback.
+              reason=str(err)
+              out.update(status='failed',reason=reason if re.fullmatch('[a-z0-9_]{1,80}',reason) else 'bounded_preflight_error')
+          except (OSError,ValueError,KeyError,TypeError,http.client.HTTPException):
+              out.update(status='failed',reason='provider_response_or_transport')
+          print(json.dumps(out,sort_keys=True,separators=(',',':')))
+          sys.exit(code)
+          PY

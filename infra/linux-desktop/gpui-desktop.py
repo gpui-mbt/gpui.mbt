@@ -376,7 +376,7 @@ def build(args, root):
                "--target-dir", target]
     # Generated protocols are build inputs, so capture them after preparation
     # together with the compiler, core, prefix and configured font identities.
-    runtime_before = build_manifest.capture_runtime(root, Path(env["FONTCONFIG_FILE"]), env, repo)
+    runtime_before = build_manifest.capture_runtime(root, Path(env["FONTCONFIG_FILE"]), env, repo, profile_lock=LOCK)
     run(command, cwd=repo, env=env)
     binaries = list(target.glob("native/debug/build/examples/linux_text_field/*.exe"))
     if len(binaries) != 1:
@@ -384,7 +384,7 @@ def build(args, root):
     source_after = build_manifest.capture_source(repo)
     if source_before != source_after:
         raise RuntimeError("source changed during build; no executable readiness claim written")
-    runtime = build_manifest.capture_runtime(root, Path(env["FONTCONFIG_FILE"]), env, repo)
+    runtime = build_manifest.capture_runtime(root, Path(env["FONTCONFIG_FILE"]), env, repo, profile_lock=LOCK)
     build_manifest.require_matching_runtime(runtime_before, runtime)
     build_manifest.write_build_manifest(build_record, source_before, source_after,
                                         binaries[0], runtime, command)
@@ -480,8 +480,10 @@ def launch(args, root):
 
 
 def main(argv=None):
+    global LOCK
     parser = argparse.ArgumentParser(description=__doc__)
     default = Path(os.environ.get("GPUI_DESKTOP_ROOT", Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "gpui-linux-desktop"))
+    parser.add_argument("--profile-variant",choices=("original","hosted-ci"),default="original")
     parser.add_argument("--root", default=str(default), help="private installation/state root")
     commands = parser.add_subparsers(dest="command", required=True)
     bootstrap_parser = commands.add_parser("bootstrap")
@@ -504,6 +506,9 @@ def main(argv=None):
     for name in ["launch", "ime-baseline"]:
         commands.add_parser(name).add_argument("--session", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
+    LOCK = HERE / ("profile.hosted-ci.lock.json" if args.profile_variant == "hosted-ci" else "profile.lock.json")
+    if args.profile_variant == "hosted-ci" and args.command not in ("bootstrap","doctor","env","build"):
+        parser.error("hosted CI profile is prepare-only")
     root = Path(args.root).expanduser().resolve()
     if root == Path("/") or root == Path.home() or root == REPO or REPO in root.parents:
         raise RuntimeError("keep installation/state outside the repository and separate from HOME")

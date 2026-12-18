@@ -15,7 +15,8 @@ spec=importlib.util.spec_from_file_location('frozen_prepare',HERE/'prepare-launc
 frozen=importlib.util.module_from_spec(spec);spec.loader.exec_module(frozen)
 
 
-def prepare(deployment,run_name,held_shortcuts=False,palette=False):
+def prepare(deployment,run_name,held_shortcuts=False,palette=False,candidate_navigation=False):
+    if palette and candidate_navigation: raise RuntimeError('candidate navigation requires the native text-field run')
     if not re.fullmatch(r'[a-z][a-z0-9-]{0,63}',run_name): raise RuntimeError('choose a new simple run name')
     data,_,_=gpui_probe.preflight(deployment,current=True)
     root=Path(data['output_root']); output=root/'runs'/run_name; launcher=root/(run_name+'.desktop')
@@ -27,6 +28,7 @@ def prepare(deployment,run_name,held_shortcuts=False,palette=False):
         '--run-native','--deployment',str(deployment.resolve()),'--output',str(output),'--timeout-seconds','60']
     if held_shortcuts: command.append('--held-shortcuts')
     if palette: command.append('--palette')
+    if candidate_navigation: command.append('--candidate-navigation')
     if data.get('kind') == 'native-ime-recovery-baseline':
         diagnostic=root/(run_name+'.launcher.log')
         if diagnostic.exists() or diagnostic.is_symlink(): raise RuntimeError('refusing existing diagnostic log')
@@ -48,7 +50,8 @@ def prepare(deployment,run_name,held_shortcuts=False,palette=False):
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--deployment',type=Path,required=True);p.add_argument('--run-name',required=True)
     p.add_argument('--held-shortcuts',action='store_true');p.add_argument('--palette',action='store_true')
-    a=p.parse_args();l,o=prepare(a.deployment,a.run_name,a.held_shortcuts,a.palette)
+    p.add_argument('--candidate-navigation',action='store_true')
+    a=p.parse_args();l,o=prepare(a.deployment,a.run_name,a.held_shortcuts,a.palette,a.candidate_navigation)
     print(json.dumps({'prepared_launcher':str(l),'new_output':str(o),'native_executed':False},indent=2))
 
 if __name__=='__main__': main()
