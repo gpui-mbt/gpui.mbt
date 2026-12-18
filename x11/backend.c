@@ -67,8 +67,9 @@ struct host {
   EGLContext context;
   EGLSurface egl_surface;
   EGLConfig config;
-  GLuint program, mask_program;
+  GLuint program, mask_program, rounded_program;
   GLint color_uniform, mask_color_uniform, mask_sampler_uniform;
+  GLint rounded_color_uniform, rounded_size_uniform, rounded_shape_uniform;
   uint8_t *frame_pixels;
   int frame_width, frame_height, frame_scale;
   uint8_t *clipboard_owned, *clipboard_result;
@@ -520,7 +521,7 @@ static void release_renderer(struct host *h, int terminate) {
     if (terminate) eglTerminate(h->egl);
   }
   h->egl_surface = EGL_NO_SURFACE; h->context = EGL_NO_CONTEXT;
-  h->program = h->mask_program = 0;
+  h->program = h->mask_program = h->rounded_program = 0;
   if (terminate) { h->egl = EGL_NO_DISPLAY; h->config = NULL; }
 }
 static int prepare_gpu(struct host *h) {

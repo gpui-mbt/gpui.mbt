@@ -218,6 +218,7 @@ pub fn PaintRasterTile::y(Self) -> Int32
 #derive(Eq)
 pub(all) enum PaintShape {
   RoundedQuad(bounds~ : @primitives.Rect, radius~ : Double)
+  RoundedBorder(bounds~ : @primitives.Rect, radius~ : Double, border_width~ : Double)
   Polygon(ConvexPolygon)
 }
 pub fn PaintShape::bounds(Self) -> @primitives.Rect
@@ -226,6 +227,7 @@ pub fn PaintShape::convex_polygon(Array[@primitives.Point]) -> Result[Self, Pain
 pub fn PaintShape::equal(Self, Self) -> Bool
 pub fn PaintShape::normalization_bounds(Self, Array[@primitives.Rect]) -> @primitives.Rect?
 pub fn PaintShape::not_equal(Self, Self) -> Bool
+pub fn PaintShape::rounded_border(@primitives.Rect, Double, Double) -> Result[Self, PaintError]
 pub fn PaintShape::rounded_quad(@primitives.Rect, Double) -> Result[Self, PaintError]
 pub fn PaintShape::validate(Self) -> Result[Unit, PaintError]
 

@@ -85,7 +85,8 @@ static int item_scissor(struct host *h, const double *q) {
 }
 
 static int32_t present_mixed(int32_t abi, int32_t expected_abi, int stride,
-                            int origin_enabled, int32_t token, int32_t window,
+                            int origin_enabled, int shape_enabled,
+                            int32_t token, int32_t window,
                             const double *data, int32_t length,
                             const uint8_t *text, int32_t text_length) {
   struct host *h;
@@ -118,15 +119,36 @@ static int32_t present_mixed(int32_t abi, int32_t expected_abi, int stride,
   int text_count = 0;
   for (int i = 5; i < length; i += stride) {
     const double *record = data + i, *q = record + 1;
-    if (record[0] != 0 && record[0] != 1 &&
-        (!origin_enabled || record[0] != 2))
+    if (floor(record[0]) != record[0])
       return GPUI_UNSUPPORTED;
-    if (origin_enabled && record[0] != 2 &&
+    int kind = (int)record[0];
+    if (kind != 0 && kind != 1 &&
+        (!origin_enabled || kind != 2) &&
+        (!shape_enabled || (kind != 3 && kind != 4)))
+      return GPUI_UNSUPPORTED;
+    if (origin_enabled && kind != 2 &&
         (record[23] != 0 || record[24] != 0))
       return GPUI_INVALID;
     if (!valid_common_item(q))
       return GPUI_INVALID;
-    if (record[0] == 0) {
+    if (shape_enabled) {
+      if (kind == 0 || kind == 1 || kind == 2) {
+        if (record[25] != 0 || record[26] != 0)
+          return GPUI_INVALID;
+      } else if (kind == 3) {
+        if (q[2] <= 0 || q[3] <= 0 || record[25] < 0 ||
+            record[25] > q[2] * 0.5 || record[25] > q[3] * 0.5 ||
+            record[26] != 0)
+          return GPUI_INVALID;
+      } else if (kind == 4) {
+        if (q[2] <= 0 || q[3] <= 0 || record[25] < 0 ||
+            record[25] > q[2] * 0.5 || record[25] > q[3] * 0.5 ||
+            record[26] <= 0 || record[26] > q[2] * 0.5 ||
+            record[26] > q[3] * 0.5)
+          return GPUI_INVALID;
+      }
+    }
+    if (kind == 0 || kind == 3 || kind == 4) {
       if (record[20] != 0 || record[21] != 0 || record[22] != 0)
         return GPUI_INVALID;
     } else {
@@ -156,7 +178,7 @@ static int32_t present_mixed(int32_t abi, int32_t expected_abi, int stride,
   static const uint8_t sans[] = "sans";
   for (int i = 5; i < length; i += stride) {
     const double *record = data + i, *q = record + 1;
-    if (record[0] == 0)
+    if (record[0] != 1 && record[0] != 2)
       continue;
     struct staged_text *item = texts + staged;
     item->item_index = (i - 5) / stride;
@@ -247,8 +269,9 @@ static int32_t present_mixed(int32_t abi, int32_t expected_abi, int stride,
   int text_index = 0;
   for (int i = 5; i < length; i += stride) {
     const double *record = data + i, *q = record + 1;
+    int kind = (int)record[0];
     struct staged_text *item = NULL;
-    if (record[0] != 0)
+    if (kind == 1 || kind == 2)
       item = texts + text_index++;
     if (!item_scissor(h, q) || (item && !item->texture))
       continue;
@@ -257,8 +280,8 @@ static int32_t present_mixed(int32_t abi, int32_t expected_abi, int stride,
     GLint color_uniform;
     if (item) {
       const struct gpui_linux_text_mask *mask = &item->mask;
-      double offset_x = record[0] == 1 ? q[0] : 0;
-      double offset_y = record[0] == 1 ? q[1] : 0;
+      double offset_x = kind == 1 ? q[0] : 0;
+      double offset_y = kind == 1 ? q[1] : 0;
       left = offset_x + mask->left;
       top = offset_y + mask->top;
       right = offset_x + mask->right;
@@ -275,6 +298,21 @@ static int32_t present_mixed(int32_t abi, int32_t expected_abi, int stride,
       glEnableVertexAttribArray(1);
       glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 0, uvs);
       color_uniform = h->mask_color_uniform;
+    } else if (kind == 3 || kind == 4) {
+      GLfloat local_coords[8] = {
+          0.0f, 0.0f,
+          (GLfloat)q[2], 0.0f,
+          0.0f, (GLfloat)q[3],
+          (GLfloat)q[2], (GLfloat)q[3]};
+      memcpy(uvs, local_coords, sizeof(uvs));
+      glUseProgram(h->rounded_program);
+      glUniform2f(h->rounded_size_uniform, (GLfloat)q[2], (GLfloat)q[3]);
+      glUniform3f(h->rounded_shape_uniform, (GLfloat)record[25],
+                  kind == 4 ? (GLfloat)record[26] : 0.0f,
+                  h->scale > 0 ? (GLfloat)(1.0 / (double)h->scale) : 1.0f);
+      glEnableVertexAttribArray(1);
+      glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 0, uvs);
+      color_uniform = h->rounded_color_uniform;
     } else {
       glUseProgram(h->program);
       glDisableVertexAttribArray(1);
@@ -373,13 +411,19 @@ preflight_failure:
 int32_t GPUI_RENDER_EXPORT(present_v2)(int32_t abi, int32_t token, int32_t window,
                         const double *data, int32_t length,
                         const uint8_t *text, int32_t text_length) {
-  return present_mixed(abi, GPUI_MIXED_FRAME_ABI, GPUI_MIXED_STRIDE, 0,
+  return present_mixed(abi, GPUI_MIXED_FRAME_ABI, GPUI_MIXED_STRIDE, 0, 0,
       token, window, data, length, text, text_length);
 }
 int32_t GPUI_RENDER_EXPORT(present_v3)(int32_t abi, int32_t token, int32_t window,
                         const double *data, int32_t length,
                         const uint8_t *text, int32_t text_length) {
-  return present_mixed(abi, GPUI_ORIGIN_FRAME_ABI, GPUI_ORIGIN_STRIDE, 1,
+  return present_mixed(abi, GPUI_ORIGIN_FRAME_ABI, GPUI_ORIGIN_STRIDE, 1, 0,
+      token, window, data, length, text, text_length);
+}
+int32_t GPUI_RENDER_EXPORT(present_v4)(int32_t abi, int32_t token, int32_t window,
+                        const double *data, int32_t length,
+                        const uint8_t *text, int32_t text_length) {
+  return present_mixed(abi, GPUI_SHAPE_FRAME_ABI, GPUI_SHAPE_STRIDE, 1, 1,
       token, window, data, length, text, text_length);
 }
 

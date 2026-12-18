@@ -125,6 +125,12 @@ int32_t gpui_present_v2(int32_t abi, int32_t host, int32_t window,
 int32_t gpui_present_v3(int32_t abi, int32_t host, int32_t window,
                         const double *data, int32_t length,
                         const uint8_t *text, int32_t text_length);
+/* ABI4 keeps all 25 existing fields and appends radius (slot 25) and
+ * border_width (slot 26) for SDF rounded quad (kind 3) and inner-aligned
+ * rounded border (kind 4) records. */
+int32_t gpui_present_v4(int32_t abi, int32_t host, int32_t window,
+                        const double *data, int32_t length,
+                        const uint8_t *text, int32_t text_length);
 /* Opt-in GPUI_NATIVE_E2E capture of the last completed native frame. */
 int32_t gpui_test_frame_metrics_v1(int32_t host, int32_t window,
                                    double *output);
