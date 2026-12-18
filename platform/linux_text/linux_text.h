@@ -10,6 +10,7 @@
 #define GPUI_LINUX_TEXT_MAX_FONT_SIZE_PX 512.0
 #define GPUI_LINUX_TEXT_HEADER_DOUBLES 12
 #define GPUI_LINUX_TEXT_CARET_DOUBLES 10
+#define GPUI_LINUX_TEXT_RUN_DOUBLES 6
 
 enum gpui_linux_text_status {
   GPUI_LINUX_TEXT_OK = 0,
@@ -28,6 +29,17 @@ enum gpui_linux_text_status {
 int32_t gpui_linux_text_measure_v1(
     int32_t abi, const uint8_t *text, int32_t text_length,
     const uint8_t *family, int32_t family_length, double font_size_px,
+    double *output, int32_t output_capacity);
+
+/* Synchronous styled/wrapped run measurement for layout engines.
+ * font_weight: 1..1000 (0 uses font default).
+ * wrap_width_px: < 0 unwrapped, == 0 min-content (word wrap), > 0 wrapped.
+ * Output (6 doubles): logical_width, logical_height, line_count, baseline,
+ * natural_line_height, unknown_glyph_count. */
+int32_t gpui_linux_text_measure_run_v1(
+    int32_t abi, const uint8_t *text, int32_t text_length,
+    const uint8_t *family, int32_t family_length, double font_size_px,
+    int32_t font_weight, double wrap_width_px,
     double *output, int32_t output_capacity);
 
 int32_t gpui_linux_text_hit_test_v1(

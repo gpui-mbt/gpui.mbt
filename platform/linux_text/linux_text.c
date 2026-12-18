@@ -407,6 +407,69 @@ static int32_t px_to_pango_units(double px, int32_t *out) {
   return 1;
 }
 
+int32_t gpui_linux_text_measure_run_v1(
+    int32_t abi, const uint8_t *text, int32_t text_length,
+    const uint8_t *family, int32_t family_length, double font_size_px,
+    int32_t font_weight, double wrap_width_px,
+    double *output, int32_t output_capacity) {
+  if (output_capacity < GPUI_LINUX_TEXT_RUN_DOUBLES)
+    return GPUI_LINUX_TEXT_CAPACITY_TOO_SMALL;
+  if (!output)
+    return GPUI_LINUX_TEXT_INVALID_ARGUMENT;
+  if (!isfinite(wrap_width_px))
+    return GPUI_LINUX_TEXT_INVALID_COORDINATES;
+  int32_t wrap_units = -1;
+  if (wrap_width_px == 0.0) {
+    wrap_units = 0;
+  } else if (wrap_width_px > 0.0) {
+    if (!px_to_pango_units(wrap_width_px, &wrap_units) || wrap_units < 0)
+      return GPUI_LINUX_TEXT_INVALID_COORDINATES;
+  }
+
+  int32_t scalar_count = 0;
+  gpui_layout objects = {0};
+  int32_t status = create_layout_weighted(
+      abi, text, text_length, family, family_length, font_size_px,
+      font_weight, &objects, &scalar_count);
+  if (status != GPUI_LINUX_TEXT_OK) {
+    free_layout(&objects);
+    return status;
+  }
+  if (wrap_width_px == 0.0) {
+    pango_layout_set_wrap(objects.layout, PANGO_WRAP_WORD);
+    pango_layout_set_width(objects.layout, 0);
+  } else if (wrap_width_px > 0.0) {
+    pango_layout_set_wrap(objects.layout, PANGO_WRAP_WORD_CHAR);
+    pango_layout_set_width(objects.layout, wrap_units);
+  }
+
+  PangoRectangle ink, logical;
+  pango_layout_get_extents(objects.layout, &ink, &logical);
+  int line_count = pango_layout_get_line_count(objects.layout);
+  int unknown = pango_layout_get_unknown_glyphs_count(objects.layout);
+  if (line_count < 1 || unknown < 0 || logical.width < 0 || logical.height < 0) {
+    free_layout(&objects);
+    return GPUI_LINUX_TEXT_INVALID_NATIVE_RESULT;
+  }
+  double natural_line_height = pango_px(logical.height);
+  PangoLayoutLine *first_line = pango_layout_get_line_readonly(objects.layout, 0);
+  if (first_line) {
+    PangoRectangle line_logical = {0};
+    pango_layout_line_get_extents(first_line, NULL, &line_logical);
+    if (line_logical.height > 0)
+      natural_line_height = pango_px(line_logical.height);
+  }
+
+  output[0] = pango_px(logical.width);
+  output[1] = pango_px(logical.height);
+  output[2] = (double)line_count;
+  output[3] = pango_px(pango_layout_get_baseline(objects.layout));
+  output[4] = natural_line_height;
+  output[5] = (double)unknown;
+  free_layout(&objects);
+  return GPUI_LINUX_TEXT_OK;
+}
+
 static int32_t byte_boundary_index(const uint8_t *text, int32_t text_length,
                                   int32_t target) {
   if (target < 0 || target > text_length)

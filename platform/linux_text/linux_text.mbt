@@ -19,6 +19,21 @@ pub enum LinuxTextError {
 pub extend LinuxTextError with Eq::{not_equal, equal}
 
 ///|
+/// Styled/wrapped run metrics returned by `measure_styled_run`.
+#derive(Eq)
+pub(all) struct RunMeasurement {
+  logical_width : Double
+  logical_height : Double
+  line_count : Int32
+  baseline : Double
+  natural_line_height : Double
+  unknown_glyph_count : Int32
+}
+
+///|
+pub extend RunMeasurement with Eq::{not_equal, equal}
+
+///|
 pub let max_text_bytes : Int32 = 16384
 
 ///|
@@ -90,6 +105,9 @@ const HEADER_DOUBLES : Int32 = 12
 const CARET_DOUBLES : Int32 = 10
 
 ///|
+const RUN_DOUBLES : Int32 = 6
+
+///|
 const CANARY : Double = 123456789.125
 
 ///|
@@ -104,6 +122,21 @@ extern "C" fn native_measure(
   output : FixedArray[Double],
   output_capacity : Int32,
 ) -> Int32 = "gpui_linux_text_measure_v1"
+
+///|
+#borrow(text, family, output)
+extern "C" fn native_measure_run(
+  abi : Int32,
+  text : Bytes,
+  text_length : Int32,
+  family : Bytes,
+  family_length : Int32,
+  font_size_px : Double,
+  font_weight : Int32,
+  wrap_width_px : Double,
+  output : FixedArray[Double],
+  output_capacity : Int32,
+) -> Int32 = "gpui_linux_text_measure_run_v1"
 
 ///|
 #borrow(text, family, output)
@@ -497,6 +530,92 @@ pub fn measure(
     Ok(measurement) => Ok(measurement)
     Err(_) => Err(InvalidNativeOutput)
   }
+}
+
+///|
+/// Measure a styled text run with PangoFT2, supporting font weight (1..1000)
+/// and optional line wrapping:
+/// - `wrap_width_px < 0.0` (default): unwrapped natural measurement
+/// - `wrap_width_px == 0.0`: min-content width (word-boundary wrap)
+/// - `wrap_width_px > 0.0`: wrapped measurement at `wrap_width_px`
+pub fn measure_styled_run(
+  document : @text.TextDocument,
+  font_family : String,
+  font_size_px : Double,
+  font_weight : Int32,
+  wrap_width_px? : Double = -1.0,
+) -> Result[RunMeasurement, LinuxTextError] {
+  if !valid_font_size(font_size_px) {
+    return Err(InvalidFontSize)
+  }
+  if font_weight < 1 || font_weight > 1000 {
+    return Err(UnsupportedInput)
+  }
+  if wrap_width_px.is_nan() || wrap_width_px.is_inf() {
+    return Err(InvalidCoordinates)
+  }
+  let family = match prepare_family(font_family) {
+    Ok(bytes) => bytes
+    Err(error) => return Err(error)
+  }
+  let text = match prepare_text(document) {
+    Ok(bytes) => bytes
+    Err(error) => return Err(error)
+  }
+  let output = FixedArray::make(RUN_DOUBLES + 1, 0.0)
+  output[RUN_DOUBLES] = CANARY
+  let status = native_measure_run(
+    ABI_VERSION,
+    text,
+    text.length(),
+    family,
+    family.length(),
+    font_size_px,
+    font_weight,
+    wrap_width_px,
+    output,
+    RUN_DOUBLES,
+  )
+  if status != 0 {
+    return Err(status_error(status))
+  }
+  if output[RUN_DOUBLES] != CANARY {
+    return Err(InvalidNativeOutput)
+  }
+  let logical_width = output[0]
+  let logical_height = output[1]
+  let line_count = match exact_nonnegative_int(output[2], @int.MAX_VALUE) {
+    Some(count) if count >= 1 => count
+    _ => return Err(InvalidNativeOutput)
+  }
+  let baseline = output[3]
+  let natural_line_height = output[4]
+  let unknown_glyph_count = match
+    exact_nonnegative_int(output[5], @int.MAX_VALUE) {
+    Some(count) => count
+    _ => return Err(InvalidNativeOutput)
+  }
+  if logical_width.is_nan() ||
+    logical_width.is_inf() ||
+    logical_width < 0.0 ||
+    logical_height.is_nan() ||
+    logical_height.is_inf() ||
+    logical_height < 0.0 ||
+    baseline.is_nan() ||
+    baseline.is_inf() ||
+    natural_line_height.is_nan() ||
+    natural_line_height.is_inf() ||
+    natural_line_height < 0.0 {
+    return Err(InvalidNativeOutput)
+  }
+  Ok({
+    logical_width,
+    logical_height,
+    line_count,
+    baseline,
+    natural_line_height,
+    unknown_glyph_count,
+  })
 }
 
 ///|

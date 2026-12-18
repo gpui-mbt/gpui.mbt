@@ -334,3 +334,89 @@ test "grayscale raster admission is a real linked runtime capability" {
   assert_true(require_grayscale_raster() is Ok(_))
   assert_eq(native_require_raster(99), 1)
 }
+
+///|
+test "measure_styled_run reports unwrapped, min-content, wrapped, and weighted metrics" {
+  let doc = linux_text_document("Hello world from MoonBit layout engine")
+  let unwrapped = match measure_styled_run(doc, "DejaVu Sans", 16.0, 400) {
+    Ok(m) => m
+    Err(_) => abort("unwrapped measure_styled_run failed")
+  }
+  assert_eq(unwrapped.line_count, 1)
+  assert_true(unwrapped.logical_width > 100.0)
+  assert_true(unwrapped.natural_line_height > 0.0)
+  assert_true(unwrapped.baseline > 0.0)
+  assert_eq(unwrapped.unknown_glyph_count, 0)
+
+  let min_content = match
+    measure_styled_run(doc, "DejaVu Sans", 16.0, 400, wrap_width_px=0.0) {
+    Ok(m) => m
+    Err(_) => abort("min-content measure_styled_run failed")
+  }
+  assert_true(min_content.logical_width > 0.0)
+  assert_true(min_content.logical_width < unwrapped.logical_width)
+  assert_true(min_content.line_count >= 2)
+
+  let wrapped = match
+    measure_styled_run(doc, "DejaVu Sans", 16.0, 400, wrap_width_px=80.0) {
+    Ok(m) => m
+    Err(_) => abort("wrapped measure_styled_run failed")
+  }
+  assert_true(wrapped.line_count >= 2)
+  assert_true(wrapped.logical_height > wrapped.natural_line_height)
+
+  let bold = match measure_styled_run(doc, "DejaVu Sans", 16.0, 700) {
+    Ok(m) => m
+    Err(_) => abort("bold measure_styled_run failed")
+  }
+  assert_eq(bold.line_count, 1)
+  assert_true(bold.logical_width >= unwrapped.logical_width)
+  assert_eq(bold.unknown_glyph_count, 0)
+
+  let jp = match
+    measure_styled_run(
+      linux_text_document("日本語かなテキスト計測"),
+      "Noto Sans CJK JP",
+      16.0,
+      400,
+    ) {
+    Ok(m) => m
+    Err(_) => abort("Japanese measure_styled_run failed")
+  }
+  assert_eq(jp.line_count, 1)
+  assert_true(jp.logical_width > 0.0)
+  assert_eq(jp.unknown_glyph_count, 0)
+
+  assert_true(
+    measure_styled_run(doc, "DejaVu Sans", 16.0, 0) is Err(UnsupportedInput),
+  )
+  assert_true(
+    measure_styled_run(doc, "DejaVu Sans", 16.0, 1001) is Err(UnsupportedInput),
+  )
+  assert_true(
+    measure_styled_run(doc, "DejaVu Sans", 16.0, 400, wrap_width_px=1.0e308)
+    is Err(InvalidCoordinates),
+  )
+
+  let family = @utf8.encode("DejaVu Sans")
+  let text = @utf8.encode("A")
+  let tiny = FixedArray::make(7, CANARY)
+  assert_eq(
+    native_measure_run(
+      ABI_VERSION,
+      text,
+      text.length(),
+      family,
+      family.length(),
+      16.0,
+      400,
+      -1.0,
+      tiny,
+      5,
+    ),
+    4,
+  )
+  for value in tiny {
+    assert_eq(value, CANARY)
+  }
+}

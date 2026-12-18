@@ -22,6 +22,8 @@ pub let max_text_bytes : Int32
 
 pub fn measure(@text.TextDocument, String, Double) -> Result[@text_layout.TextMeasurement, LinuxTextError]
 
+pub fn measure_styled_run(@text.TextDocument, String, Double, Int32, wrap_width_px? : Double) -> Result[RunMeasurement, LinuxTextError]
+
 pub fn require_grayscale_raster() -> Result[Unit, LinuxTextError]
 
 // Errors
@@ -43,6 +45,18 @@ pub enum LinuxTextError {
 }
 pub fn LinuxTextError::equal(Self, Self) -> Bool
 pub fn LinuxTextError::not_equal(Self, Self) -> Bool
+
+#derive(Eq)
+pub(all) struct RunMeasurement {
+  logical_width : Double
+  logical_height : Double
+  line_count : Int32
+  baseline : Double
+  natural_line_height : Double
+  unknown_glyph_count : Int32
+}
+pub fn RunMeasurement::equal(Self, Self) -> Bool
+pub fn RunMeasurement::not_equal(Self, Self) -> Bool
 
 // Type aliases
 
