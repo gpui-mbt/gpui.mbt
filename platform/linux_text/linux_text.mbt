@@ -543,7 +543,7 @@ pub fn measure_styled_run(
   font_family : String,
   font_size_px : Double,
   font_weight : Int32,
-  wrap_width_px? : Double = -1.0,
+  wrap_width_px~ : Double = -1.0,
 ) -> Result[RunMeasurement, LinuxTextError] {
   if !valid_font_size(font_size_px) {
     return Err(InvalidFontSize)
