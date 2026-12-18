@@ -214,6 +214,18 @@ extern "C" fn native_present_image(
 ) -> Int32 = "gpui_present_v5"
 
 ///|
+#borrow(data, text)
+extern "C" fn native_present_styled_text(
+  abi : Int32,
+  host : Int32,
+  window : Int32,
+  data : FixedArray[Double],
+  length : Int32,
+  text : Bytes,
+  text_length : Int32,
+) -> Int32 = "gpui_present_v6"
+
+///|
 #borrow(rgba)
 extern "C" fn native_upload_image(
   host : Int32,
@@ -1107,8 +1119,9 @@ fn frame_data(
     match items[index] {
       @scene.PaintItem(..) | @scene.ImageItem(..) =>
         return Err(backend_error(1, "present"))
-      @scene.TextItem(..) | @scene.TextRunItem(..) =>
-        return Err(backend_error(1, "present"))
+      @scene.TextItem(..)
+      | @scene.TextRunItem(..)
+      | @scene.StyledTextRunItem(..) => return Err(backend_error(1, "present"))
       @scene.QuadItem(bounds~, color~, transform~, opacity~, clip_chain_id~, ..) => {
         let mut clip = Some(viewport)
         if clip_chain_id is Some(id) {
@@ -1174,7 +1187,7 @@ fn clamp_unit(value : Double) -> Double {
 /// or calling FFI. Rejects unsupported paint/resource items atomically.
 fn preflight_supported_scene(
   snapshot : @scene.SceneSnapshot,
-) -> Result[(Bool, Bool, Bool, Bool), @diagnostics.FrameworkError] {
+) -> Result[(Bool, Bool, Bool, Bool, Bool), @diagnostics.FrameworkError] {
   if snapshot.schema_version() != 1 {
     return Err(backend_error(1, "present"))
   }
@@ -1188,6 +1201,7 @@ fn preflight_supported_scene(
   let mut has_origin = false
   let mut has_shape = false
   let mut has_image = false
+  let mut has_styled_text = false
   for item in snapshot.items() {
     match item {
       @scene.ImageItem(resource_id~, frame_index~, ..) => {
@@ -1232,10 +1246,18 @@ fn preflight_supported_scene(
         has_text = true
         has_origin = true
       }
+      @scene.StyledTextRunItem(font_family~, font_weight~, ..) => {
+        if font_family.length() == 0 || font_weight < 1 || font_weight > 1000 {
+          return Err(backend_error(3, "present"))
+        }
+        has_text = true
+        has_origin = true
+        has_styled_text = true
+      }
       @scene.QuadItem(..) => ()
     }
   }
-  Ok((has_text, has_origin, has_shape, has_image))
+  Ok((has_text, has_origin, has_shape, has_image, has_styled_text))
 }
 
 ///|
@@ -1290,13 +1312,13 @@ fn write_record_common(
 }
 
 ///|
-/// Private v2/v3/v4/v5 records preserve ordered items and separately borrow one
-/// UTF-8 blob. Local text clipping, SDF rounded shapes, and RGBA8 image quads
-/// are implemented by the native raster path.
+/// Private v2/v3/v4/v5/v6 records preserve ordered items and separately borrow
+/// one UTF-8 blob. Local text clipping, SDF rounded shapes, RGBA8 image quads,
+/// and styled text runs are implemented by the native raster path.
 fn mixed_frame_data(
   snapshot : @scene.SceneSnapshot,
 ) -> Result[MixedFrame, @diagnostics.FrameworkError] {
-  let (_, has_origin, has_shape, has_image) = match
+  let (_, has_origin, has_shape, has_image, has_styled_text) = match
     preflight_supported_scene(snapshot) {
     Ok(flags) => flags
     Err(error) => return Err(error)
@@ -1306,7 +1328,9 @@ fn mixed_frame_data(
   if items.length() > 100000 {
     return Err(backend_error(8, "present"))
   }
-  let stride = if has_image {
+  let stride = if has_styled_text {
+    37
+  } else if has_image {
     34
   } else if has_shape {
     27
@@ -1457,7 +1481,7 @@ fn mixed_frame_data(
         ..
       ) => {
         text_count += 1
-        if text_count > 256 {
+        if text_count > 4096 {
           return Err(backend_error(8, "present"))
         }
         if font_size > @linux_text.max_font_size_px {
@@ -1517,7 +1541,7 @@ fn mixed_frame_data(
         ..
       ) => {
         text_count += 1
-        if text_count > 256 {
+        if text_count > 4096 {
           return Err(backend_error(8, "present"))
         }
         if font_size > @linux_text.max_font_size_px {
@@ -1567,6 +1591,89 @@ fn mixed_frame_data(
           clip_chain_id,
         )
       }
+      @scene.StyledTextRunItem(
+        bounds~,
+        text_origin~,
+        text~,
+        font_family~,
+        font_size~,
+        font_weight~,
+        color~,
+        transform~,
+        opacity~,
+        clip_chain_id~,
+        ..
+      ) => {
+        text_count += 1
+        if text_count > 4096 {
+          return Err(backend_error(8, "present"))
+        }
+        if font_size > @linux_text.max_font_size_px {
+          return Err(backend_error(1, "present"))
+        }
+        if font_weight < 1 || font_weight > 1000 {
+          return Err(backend_error(3, "present"))
+        }
+        let document = match @text.TextDocument::new(text) {
+          Ok(value) => value
+          Err(_) => return Err(backend_error(1, "present"))
+        }
+        let byte_length = match document.utf8_length() {
+          Ok(value) => value
+          Err(_) => return Err(backend_error(8, "present"))
+        }
+        let family_bytes = @utf8.encode(font_family)
+        if family_bytes.length() == 0 {
+          return Err(backend_error(3, "present"))
+        }
+        if family_bytes.length() > 256 {
+          return Err(backend_error(8, "present"))
+        }
+        if byte_length > @linux_text.max_text_bytes ||
+          blob.length() > 1048576 - byte_length - family_bytes.length() {
+          return Err(backend_error(8, "present"))
+        }
+        let bytes = @utf8.encode(document.text())
+        if bytes.length() > @linux_text.max_text_bytes ||
+          blob.length() > 1048576 - bytes.length() - family_bytes.length() {
+          return Err(backend_error(8, "present"))
+        }
+        data[offset] = 6.0
+        data[offset + 20] = blob.length().to_double()
+        data[offset + 21] = bytes.length().to_double()
+        data[offset + 22] = font_size
+        data[offset + 23] = text_origin.x()
+        data[offset + 24] = text_origin.y()
+        for byte in bytes {
+          if byte == b'\x00' {
+            return Err(backend_error(1, "present"))
+          }
+          blob.push(byte)
+        }
+        data[offset + 34] = blob.length().to_double()
+        data[offset + 35] = family_bytes.length().to_double()
+        data[offset + 36] = font_weight.to_double()
+        for byte in family_bytes {
+          if byte == b'\x00' {
+            return Err(backend_error(1, "present"))
+          }
+          blob.push(byte)
+        }
+        write_record_common(
+          data,
+          offset,
+          viewport,
+          chains,
+          bounds,
+          color.red().to_double(),
+          color.green().to_double(),
+          color.blue().to_double(),
+          color.alpha().to_double(),
+          transform,
+          opacity,
+          clip_chain_id,
+        )
+      }
       @scene.QuadItem(bounds~, color~, transform~, opacity~, clip_chain_id~, ..) =>
         write_record_common(
           data,
@@ -1585,7 +1692,9 @@ fn mixed_frame_data(
     }
   }
   Ok({
-    abi: if has_image {
+    abi: if has_styled_text {
+      6
+    } else if has_image {
       5
     } else if has_shape {
       4
@@ -1605,7 +1714,7 @@ pub fn Host::present(
   window : @platform.WindowId,
   snapshot : @scene.SceneSnapshot,
 ) -> Result[Unit, @diagnostics.FrameworkError] {
-  let (has_text, _, has_shape, has_image) = match
+  let (has_text, _, has_shape, has_image, _) = match
     preflight_supported_scene(snapshot) {
     Ok(flags) => flags
     Err(error) => return Err(error)
@@ -1634,7 +1743,17 @@ pub fn Host::present(
     match mixed_frame_data(snapshot) {
       Err(error) => Err(error)
       Ok(frame) => {
-        let status = if frame.abi == 5 {
+        let status = if frame.abi == 6 {
+          native_present_styled_text(
+            6,
+            self.token,
+            window.value().to_int(),
+            frame.data,
+            frame.data.length(),
+            frame.text,
+            frame.text.length(),
+          )
+        } else if frame.abi == 5 {
           native_present_image(
             5,
             self.token,
