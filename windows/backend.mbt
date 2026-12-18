@@ -590,8 +590,9 @@ fn frame_data(
   // particular, origin-aware text must never be coerced to the quad layout.
   for item in items {
     match item {
-      @scene.PaintItem(..) | @scene.ImageItem(..) =>
-        return Err(backend_error(1, "present"))
+      @scene.PaintItem(..)
+      | @scene.ImageItem(..)
+      | @scene.StyledTextRunItem(..) => return Err(backend_error(1, "present"))
       @scene.TextItem(..) | @scene.TextRunItem(..) =>
         return Err(backend_error(1, "present"))
       @scene.QuadItem(..) => ()
@@ -606,8 +607,9 @@ fn frame_data(
   let chains = snapshot.clip_chains()
   for index = 0; index < items.length(); index = index + 1 {
     match items[index] {
-      @scene.PaintItem(..) | @scene.ImageItem(..) =>
-        return Err(backend_error(1, "present"))
+      @scene.PaintItem(..)
+      | @scene.ImageItem(..)
+      | @scene.StyledTextRunItem(..) => return Err(backend_error(1, "present"))
       @scene.TextItem(..) | @scene.TextRunItem(..) =>
         return Err(backend_error(1, "present"))
       @scene.QuadItem(bounds~, color~, transform~, opacity~, clip_chain_id~, ..) => {
@@ -691,8 +693,9 @@ fn mixed_frame_data(
   for index = 0; index < items.length(); index = index + 1 {
     let offset = 5 + index * 25
     match items[index] {
-      @scene.PaintItem(..) | @scene.ImageItem(..) =>
-        return Err(backend_error(1, "present"))
+      @scene.PaintItem(..)
+      | @scene.ImageItem(..)
+      | @scene.StyledTextRunItem(..) => return Err(backend_error(1, "present"))
       @scene.TextItem(text~, font_size~, ..)
       | @scene.TextRunItem(text~, font_size~, ..) => {
         text_runs += 1
@@ -747,8 +750,9 @@ fn mixed_frame_data(
       @scene.QuadItem(..) => ()
     }
     match items[index] {
-      @scene.PaintItem(..) | @scene.ImageItem(..) =>
-        return Err(backend_error(1, "present"))
+      @scene.PaintItem(..)
+      | @scene.ImageItem(..)
+      | @scene.StyledTextRunItem(..) => return Err(backend_error(1, "present"))
       @scene.QuadItem(bounds~, color~, transform~, opacity~, clip_chain_id~, ..)
       | @scene.TextItem(
         bounds~,

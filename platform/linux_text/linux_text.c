@@ -184,16 +184,18 @@ static int32_t validate_input(
   return GPUI_LINUX_TEXT_OK;
 }
 
-static int32_t create_layout(
+static int32_t create_layout_weighted(
     int32_t abi, const uint8_t *text, int32_t text_length,
     const uint8_t *family, int32_t family_length, double font_size_px,
-    gpui_layout *objects, int32_t *scalar_count_out) {
+    int32_t font_weight, gpui_layout *objects, int32_t *scalar_count_out) {
   memset(objects, 0, sizeof(*objects));
   int32_t status = validate_input(abi, text, text_length, family,
                                   family_length, font_size_px,
                                   scalar_count_out);
   if (status != GPUI_LINUX_TEXT_OK)
     return status;
+  if (font_weight != 0 && (font_weight < 1 || font_weight > 1000))
+    return GPUI_LINUX_TEXT_INVALID_ARGUMENT;
   /* Empty Bytes may use a null pointer. Pango still requires nonnull text. */
   const uint8_t *safe_text = text_length == 0 ? (const uint8_t *)"" : text;
 
@@ -236,6 +238,8 @@ static int32_t create_layout(
     return GPUI_LINUX_TEXT_NATIVE_FAILURE;
   }
   pango_font_description_set_family(description, family_c);
+  if (font_weight != 0)
+    pango_font_description_set_weight(description, (PangoWeight)font_weight);
   /* Pango sizes use 1024 units per logical pixel. Absolute sizes avoid pt/DPI
    * conversion; range checks above bound this multiplication to 524288 units. */
   pango_font_description_set_absolute_size(description,
@@ -246,6 +250,14 @@ static int32_t create_layout(
   pango_layout_set_auto_dir(objects->layout, TRUE);
   pango_layout_set_text(objects->layout, (const gchar *)safe_text, text_length);
   return GPUI_LINUX_TEXT_OK;
+}
+
+static int32_t create_layout(
+    int32_t abi, const uint8_t *text, int32_t text_length,
+    const uint8_t *family, int32_t family_length, double font_size_px,
+    gpui_layout *objects, int32_t *scalar_count_out) {
+  return create_layout_weighted(abi, text, text_length, family, family_length,
+                                font_size_px, 0, objects, scalar_count_out);
 }
 
 static double pango_px(int value) {
@@ -507,7 +519,7 @@ enum raster_tile_mode { RASTER_LEGACY_TILE, RASTER_FILTER_HALO };
 static int32_t raster_layout_core(
     const uint8_t *text, int32_t text_length,
     const uint8_t *family, int32_t family_length, double font_size_px,
-    double text_origin_x, double text_origin_y,
+    int32_t font_weight, double text_origin_x, double text_origin_y,
     double clip_x, double clip_y, double bounds_width, double bounds_height,
     int32_t pixel_budget, enum raster_tile_mode tile_mode,
     struct gpui_linux_text_mask_v2 *output, gpui_lifecycle_counts *counts) {
@@ -560,8 +572,9 @@ static int32_t raster_layout_core(
     return admission;
   gpui_layout objects;
   int32_t scalars = 0;
-  int32_t status = create_layout(GPUI_LINUX_TEXT_ABI, text, text_length, family, family_length,
-                                font_size_px, &objects, &scalars);
+  int32_t status = create_layout_weighted(
+      GPUI_LINUX_TEXT_ABI, text, text_length, family, family_length,
+      font_size_px, font_weight, &objects, &scalars);
   if (status != GPUI_LINUX_TEXT_OK)
     return status;
   observe_lifecycle(&objects, counts);
@@ -740,7 +753,7 @@ static int32_t raster_layout_v1(
     return status;
   struct gpui_linux_text_mask_v2 result = {0};
   status = raster_layout_core(text, text_length, family, family_length,
-      font_size_px, 0, 0, 0, 0, bounds_width, bounds_height, pixel_budget,
+      font_size_px, 0, 0, 0, 0, 0, bounds_width, bounds_height, pixel_budget,
       RASTER_LEGACY_TILE, &result, counts);
   if (status == GPUI_LINUX_TEXT_OK)
     *output = result.mask;
@@ -756,8 +769,22 @@ int32_t gpui_linux_text_raster_v2(
   if (abi != GPUI_LINUX_TEXT_RASTER_ABI)
     return GPUI_LINUX_TEXT_INVALID_ARGUMENT;
   return raster_layout_core(text, text_length, family, family_length,
-      font_size_px, origin_x, origin_y, clip_x, clip_y, clip_width, clip_height,
+      font_size_px, 0, origin_x, origin_y, clip_x, clip_y, clip_width, clip_height,
       pixel_budget, RASTER_FILTER_HALO, output, NULL);
+}
+
+int32_t gpui_linux_text_raster_v3(
+    int32_t abi, const uint8_t *text, int32_t text_length,
+    const uint8_t *family, int32_t family_length, double font_size_px,
+    int32_t font_weight, double origin_x, double origin_y,
+    double clip_x, double clip_y, double clip_width, double clip_height,
+    int32_t pixel_budget, struct gpui_linux_text_mask_v2 *output) {
+  if (abi != GPUI_LINUX_TEXT_RASTER_STYLED_ABI ||
+      font_weight < 1 || font_weight > 1000)
+    return GPUI_LINUX_TEXT_INVALID_ARGUMENT;
+  return raster_layout_core(text, text_length, family, family_length,
+      font_size_px, font_weight, origin_x, origin_y, clip_x, clip_y,
+      clip_width, clip_height, pixel_budget, RASTER_FILTER_HALO, output, NULL);
 }
 
 int32_t gpui_linux_text_raster_v1(

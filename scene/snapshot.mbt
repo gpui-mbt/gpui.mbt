@@ -9,6 +9,8 @@ pub enum SnapshotError {
   InvalidScale
   InvalidOpacity
   InvalidFontSize
+  InvalidFontFamily
+  InvalidFontWeight
   TextTooLong
   NonFiniteTransform
   UnknownClipChain
@@ -184,6 +186,19 @@ pub(all) enum SceneItem {
     opacity~ : Double,
     clip_chain_id~ : Int32?,
   )
+  StyledTextRunItem(
+    id~ : UInt64,
+    bounds~ : @primitives.Rect,
+    text_origin~ : @primitives.Point,
+    text~ : String,
+    font_family~ : String,
+    font_size~ : Double,
+    font_weight~ : Int32,
+    color~ : @primitives.Color,
+    transform~ : AffineTransform,
+    opacity~ : Double,
+    clip_chain_id~ : Int32?,
+  )
 }
 
 ///|
@@ -284,13 +299,59 @@ pub fn SceneItem::text_run(
 }
 
 ///|
+/// One styled text run with an explicit host font family and numeric weight
+/// (1..1000, where 400 is regular and 700 is bold), positioned at `text_origin`
+/// and clipped to `bounds`.
+pub fn SceneItem::styled_text_run(
+  id : UInt64,
+  bounds : @primitives.Rect,
+  text_origin : @primitives.Point,
+  text : String,
+  font_family : String,
+  font_size : Double,
+  font_weight : Int32,
+  color : @primitives.Color,
+  transform : AffineTransform,
+  opacity : Double,
+  clip_chain_id : Int32?,
+) -> Result[SceneItem, SnapshotError] {
+  match
+    snapshot_validate_styled_text(text, font_family, font_size, font_weight) {
+    Err(error) => Err(error)
+    Ok(_) =>
+      if !snapshot_finite(opacity) || opacity < 0.0 || opacity > 1.0 {
+        Err(InvalidOpacity)
+      } else if !snapshot_transform_finite(transform) {
+        Err(NonFiniteTransform)
+      } else {
+        Ok(
+          StyledTextRunItem(
+            id~,
+            bounds~,
+            text_origin~,
+            text~,
+            font_family~,
+            font_size~,
+            font_weight~,
+            color~,
+            transform~,
+            opacity~,
+            clip_chain_id~,
+          ),
+        )
+      }
+  }
+}
+
+///|
 pub fn SceneItem::id(self : SceneItem) -> UInt64 {
   match self {
     ImageItem(id~, ..)
     | PaintItem(id~, ..)
     | QuadItem(id~, ..)
     | TextItem(id~, ..)
-    | TextRunItem(id~, ..) => id
+    | TextRunItem(id~, ..)
+    | StyledTextRunItem(id~, ..) => id
   }
 }
 
@@ -301,7 +362,8 @@ pub fn SceneItem::clip_chain_id(self : SceneItem) -> Int32? {
     | PaintItem(clip_chain_id~, ..)
     | QuadItem(clip_chain_id~, ..)
     | TextItem(clip_chain_id~, ..)
-    | TextRunItem(clip_chain_id~, ..) => clip_chain_id
+    | TextRunItem(clip_chain_id~, ..)
+    | StyledTextRunItem(clip_chain_id~, ..) => clip_chain_id
   }
 }
 
@@ -363,6 +425,14 @@ fn snapshot_validate_items(
           Err(error) => return Err(error)
           Ok(_) => ()
         }
+      StyledTextRunItem(text~, font_family~, font_size~, font_weight~, ..) =>
+        match
+          snapshot_validate_styled_text(
+            text, font_family, font_size, font_weight,
+          ) {
+          Err(error) => return Err(error)
+          Ok(_) => ()
+        }
       PaintItem(shape~, fill~, opacity~, ..) =>
         match validate_paint(shape, fill, opacity) {
           Err(e) => return Err(InvalidPaint(e))
@@ -380,7 +450,8 @@ fn snapshot_validate_items(
       | PaintItem(transform~, opacity~, clip_chain_id~, ..)
       | QuadItem(transform~, opacity~, clip_chain_id~, ..)
       | TextItem(transform~, opacity~, clip_chain_id~, ..)
-      | TextRunItem(transform~, opacity~, clip_chain_id~, ..) =>
+      | TextRunItem(transform~, opacity~, clip_chain_id~, ..)
+      | StyledTextRunItem(transform~, opacity~, clip_chain_id~, ..) =>
         if !snapshot_finite(opacity) || opacity < 0.0 || opacity > 1.0 {
           failure = Some(InvalidOpacity)
         } else if !snapshot_transform_finite(transform) {
@@ -415,6 +486,39 @@ fn snapshot_validate_text(
   } else {
     Ok(())
   }
+}
+
+///|
+fn snapshot_validate_styled_text(
+  text : String,
+  font_family : String,
+  font_size : Double,
+  font_weight : Int32,
+) -> Result[Unit, SnapshotError] {
+  match snapshot_validate_text(text, font_size) {
+    Err(error) => return Err(error)
+    Ok(_) => ()
+  }
+  if font_family.length() == 0 || font_family.length() > 256 {
+    return Err(InvalidFontFamily)
+  }
+  let mut has_non_space = false
+  for index = 0; index < font_family.length(); index = index + 1 {
+    let code = font_family[index].to_int()
+    if code == 0 {
+      return Err(InvalidFontFamily)
+    }
+    if code != 0x20 && code != 0x09 && code != 0x0a && code != 0x0d {
+      has_non_space = true
+    }
+  }
+  if !has_non_space {
+    return Err(InvalidFontFamily)
+  }
+  if font_weight < 1 || font_weight > 1000 {
+    return Err(InvalidFontWeight)
+  }
+  Ok(())
 }
 
 ///|
@@ -772,6 +876,25 @@ fn snapshot_item_json(item : SceneItem) -> String {
       }
       "{\"kind\":\"text_run\",\"id\":\{id},\"bounds\":\{snapshot_rect_json(bounds)},\"text_origin\":{\"x\":\{snapshot_double(text_origin.x())},\"y\":\{snapshot_double(text_origin.y())}},\"text\":\{snapshot_text_json(text)},\"font_size\":\{snapshot_double(font_size)},\"color\":\{snapshot_color_json(color)},\"transform\":\{snapshot_transform_json(transform)},\"opacity\":\{snapshot_double(opacity)},\"clip_chain_id\":\{clip_json}}"
     }
+    StyledTextRunItem(
+      id~,
+      bounds~,
+      text_origin~,
+      text~,
+      font_family~,
+      font_size~,
+      font_weight~,
+      color~,
+      transform~,
+      opacity~,
+      clip_chain_id~,
+    ) => {
+      let clip_json = match clip_chain_id {
+        None => "null"
+        Some(value) => "\{value}"
+      }
+      "{\"kind\":\"styled_text_run\",\"id\":\{id},\"bounds\":\{snapshot_rect_json(bounds)},\"text_origin\":{\"x\":\{snapshot_double(text_origin.x())},\"y\":\{snapshot_double(text_origin.y())}},\"text\":\{snapshot_text_json(text)},\"font_family\":\{snapshot_text_json(font_family)},\"font_size\":\{snapshot_double(font_size)},\"font_weight\":\{font_weight},\"color\":\{snapshot_color_json(color)},\"transform\":\{snapshot_transform_json(transform)},\"opacity\":\{snapshot_double(opacity)},\"clip_chain_id\":\{clip_json}}"
+    }
   }
 }
 
@@ -893,7 +1016,9 @@ pub fn SceneSnapshot::legacy_v1_subset(
   self : SceneSnapshot,
 ) -> Result[SceneSnapshot, SnapshotError] {
   for item in self.items {
-    if item is PaintItem(..) || item is ImageItem(..) {
+    if item is PaintItem(..) ||
+      item is ImageItem(..) ||
+      item is StyledTextRunItem(..) {
       return Err(UnsupportedPaint)
     }
   }

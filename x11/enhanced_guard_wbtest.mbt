@@ -361,3 +361,68 @@ test "image items serialize to ABI v5 with cropped UVs while legacy ABI rejects"
     }
   }
 }
+
+///|
+test "styled text runs serialize to ABI v6 with family and weight while legacy rejects" {
+  let viewport = @primitives.Rect::new(0.0, 0.0, 200.0, 100.0).unwrap()
+  let bounds = @primitives.Rect::new(5.0, 10.0, 80.0, 24.0).unwrap()
+  let origin = @primitives.Point::new(6.0, 12.0).unwrap()
+  let color = @primitives.Color::rgba(200, 210, 220, 255).unwrap()
+  let identity = @scene.AffineTransform::identity()
+  let styled = @scene.SceneItem::styled_text_run(
+    4,
+    bounds,
+    origin,
+    "Hi",
+    "monospace",
+    14.0,
+    700,
+    color,
+    identity,
+    0.9,
+    None,
+  ).unwrap()
+  let snapshot = @scene.SceneSnapshot::new(viewport, 1.0, [], [], [styled]).unwrap()
+  assert_true(frame_data(snapshot) is Err(_))
+  let frame = mixed_frame_data(snapshot).unwrap()
+  assert_eq(frame.abi, 6)
+  assert_eq(frame.data.length(), 5 + 37)
+  assert_eq(frame.data[5], 6.0)
+  assert_eq(frame.data[5 + 20], 0.0)
+  assert_eq(frame.data[5 + 21], 2.0)
+  assert_eq(frame.data[5 + 22], 14.0)
+  assert_eq(frame.data[5 + 23], 6.0)
+  assert_eq(frame.data[5 + 24], 12.0)
+  assert_eq(frame.data[5 + 34], 2.0)
+  assert_eq(frame.data[5 + 35], 9.0)
+  assert_eq(frame.data[5 + 36], 700.0)
+  assert_true(frame.text == b"Himonospace")
+}
+
+///|
+test "more than 256 text items serialize up to 4096 limit" {
+  let viewport = @primitives.Rect::new(0.0, 0.0, 400.0, 300.0).unwrap()
+  let bounds = @primitives.Rect::new(0.0, 0.0, 40.0, 16.0).unwrap()
+  let color = @primitives.Color::rgba(255, 255, 255, 255).unwrap()
+  let identity = @scene.AffineTransform::identity()
+  let items : Array[@scene.SceneItem] = []
+  for i = 0; i < 300; i = i + 1 {
+    items.push(
+      @scene.SceneItem::text(
+        (i + 1).to_uint64(),
+        bounds,
+        "A",
+        12.0,
+        color,
+        identity,
+        1.0,
+        None,
+      ).unwrap(),
+    )
+  }
+  let snapshot = @scene.SceneSnapshot::new(viewport, 1.0, [], [], items).unwrap()
+  let frame = mixed_frame_data(snapshot).unwrap()
+  assert_eq(frame.abi, 2)
+  assert_eq(frame.data.length(), 5 + 300 * 23)
+  assert_eq(frame.text.length(), 300)
+}

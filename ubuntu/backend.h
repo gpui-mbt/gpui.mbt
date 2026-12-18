@@ -138,6 +138,11 @@ int32_t gpui_present_v4(int32_t abi, int32_t host, int32_t window,
 int32_t gpui_present_v5(int32_t abi, int32_t host, int32_t window,
                         const double *data, int32_t length,
                         const uint8_t *text, int32_t text_length);
+/* ABI6 keeps all 34 existing fields and appends family_offset, family_length,
+ * and font_weight (slots 34..36) for styled text runs (kind 6). */
+int32_t gpui_present_v6(int32_t abi, int32_t host, int32_t window,
+                        const double *data, int32_t length,
+                        const uint8_t *text, int32_t text_length);
 int32_t gpui_upload_image_v1(int32_t host, int32_t resource_id_lo,
                              int32_t resource_id_hi, int32_t frame_index,
                              int32_t width, int32_t height,

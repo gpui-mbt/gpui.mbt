@@ -232,3 +232,69 @@ test "text snapshots validate opacity and clip references after public enum cons
     }
   }
 }
+
+///|
+test "styled text runs validate family and weight and stay outside legacy v1" {
+  let viewport = snapshot_rect(0.0, 0.0, 100.0, 50.0)
+  let origin = @primitives.Point::new(4.0, 6.0).unwrap()
+  let color = snapshot_color(10, 20, 30)
+  let identity = @scene.AffineTransform::identity()
+  for bad_family in ["", "   ", "sans\u0000bold", "a".repeat(257)] {
+    assert_true(
+      @scene.SceneItem::styled_text_run(
+        1,
+        viewport,
+        origin,
+        "Hello",
+        bad_family,
+        14.0,
+        700,
+        color,
+        identity,
+        1.0,
+        None,
+      )
+      is Err(InvalidFontFamily),
+    )
+  }
+  for bad_weight in [0, -100, 1001] {
+    assert_true(
+      @scene.SceneItem::styled_text_run(
+        1,
+        viewport,
+        origin,
+        "Hello",
+        "monospace",
+        14.0,
+        bad_weight,
+        color,
+        identity,
+        1.0,
+        None,
+      )
+      is Err(InvalidFontWeight),
+    )
+  }
+  let styled = @scene.SceneItem::styled_text_run(
+    9,
+    viewport,
+    origin,
+    "Bold",
+    "Noto Sans JP",
+    16.0,
+    700,
+    color,
+    identity,
+    0.8,
+    None,
+  ).unwrap()
+  let snapshot = @scene.SceneSnapshot::new(viewport, 1.0, [], [], [styled]).unwrap()
+  assert_true(snapshot.legacy_v1_subset() is Err(UnsupportedPaint))
+  assert_true(
+    snapshot
+    .canonical_json()
+    .contains(
+      "\"kind\":\"styled_text_run\",\"id\":9,\"bounds\":{\"x\":0,\"y\":0,\"width\":100,\"height\":50},\"text_origin\":{\"x\":4,\"y\":6},\"text\":\"Bold\",\"font_family\":\"Noto Sans JP\",\"font_size\":16,\"font_weight\":700",
+    ),
+  )
+}
