@@ -114,12 +114,12 @@ def configured_fonts(fontconfig, prefix, fc_list, environment=None):
     return [file_identity(path, "configured-font") for path in selected]
 
 
-def capture_runtime(profile_root, fontconfig, env, repo):
+def capture_runtime(profile_root, fontconfig, env, repo, *, profile_lock=HERE/"profile.lock.json"):
     root, repo = Path(profile_root).resolve(strict=True), Path(repo).resolve(strict=True)
     prefix, moon = root / "prefix", root / "moon"
     fonts = Path(fontconfig).resolve(strict=True)
     require_closed_fontconfig(fonts)
-    files = [file_identity(HERE / "profile.lock.json", "profile-lock"),
+    files = [file_identity(profile_lock, "profile-lock"),
              file_identity(root / "installed.json", "installed-profile"),
              file_identity(fonts, "fontconfig")]
     versions = {}

@@ -7,6 +7,10 @@ on:
       - infra/linux-desktop/wayland-ime/prepare_hosted_candidate.py
       - infra/linux-desktop/wayland-ime/candidate_navigation.py
       - infra/linux-desktop/wayland-ime/gpui_probe.py
+      - infra/linux-desktop/wayland-ime/hosted_execution_inventory.py
+      - infra/linux-desktop/profile.hosted-ci.lock.json
+      - infra/linux-desktop/build_manifest.py
+      - infra/linux-desktop/gpui-desktop.py
 
 permissions:
   contents: read
@@ -36,7 +40,7 @@ jobs:
           opts=(-o Dir::Etc::sourcelist=/tmp/ime-build.list -o Dir::Etc::sourceparts=-)
           apt-get "${opts[@]}" update
           apt-get "${opts[@]}" install -y --no-install-recommends ca-certificates curl git build-essential pkg-config \
-            python3 python3-pil dbus-bin libnotify4 libgtk-3-0t64 libgtk2.0-0t64 libgspell-1-3 \
+            python3 python3-pil dbus-bin dbus-daemon fontconfig libnotify4 libgtk-3-0t64 libgtk2.0-0t64 libgspell-1-3 \
             gir1.2-gtk-3.0 gir1.2-ibus-1.0 libunwind8 libgl1 x11-xkb-utils libegl1 libgles2 \
             libgl1-mesa-dri libgbm1 libx11-6 libxtst6 libxfont2 libxrender1 libxext6 libxfixes3 \
             libxau6 libxdmcp6 libpixman-1-0 libepoxy0 libdrm2 libudev1 libinput10 libxcb1 \
@@ -51,7 +55,9 @@ jobs:
           source_dir="$(realpath -- "$GITHUB_WORKSPACE")"
           test "$(realpath -- "$PWD")" = "$source_dir"
           test "$(git -c "safe.directory=$source_dir" -C "$source_dir" rev-parse HEAD)" = "$EXPECTED_HEAD"
-          owned="$(mktemp -d /tmp/gpui-ime-source.XXXXXX)"
+          test "$(realpath -- "$RUNNER_TEMP")" = /__w/_temp
+          owned="$RUNNER_TEMP/gpui-ime-owned"
+          mkdir -m 0700 "$owned"
           clean_env=(env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 HOME="$owned")
           "${clean_env[@]}" git -c "safe.directory=$source_dir" -c core.hooksPath=/dev/null \
             clone --no-local --no-checkout --depth 1 -- "$source_dir" "$owned/source"
@@ -62,11 +68,14 @@ jobs:
           test -z "$("${clean_env[@]}" git -C "$owned/source" status --porcelain)"
           mkdir -m 0700 "$RUNNER_TEMP/ime-candidate-output"
           python3 infra/linux-desktop/wayland-ime/prepare_hosted_candidate.py \
-            --source "$owned/source" --out "$RUNNER_TEMP/ime-candidate-output"
+            --source "$owned/source" --out "$RUNNER_TEMP/ime-candidate-output" --hosted-v2
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: success()
         with:
           name: linux-ime-prepare-${{ github.event.pull_request.head.sha }}
-          path: ${{ runner.temp }}/ime-candidate-output
+          path: |
+            ${{ runner.temp }}/ime-candidate-output/linux_text_field.elf
+            ${{ runner.temp }}/ime-candidate-output/prepare-receipt.json
+            ${{ runner.temp }}/ime-candidate-output/execution-inventory.json
           retention-days: 7
           if-no-files-found: error
