@@ -188,7 +188,7 @@ static int item_scissor(struct host *h, const double *q) {
 
 static int32_t present_mixed(int32_t abi, int32_t expected_abi, int stride,
                             int origin_enabled, int shape_enabled,
-                            int image_enabled,
+                            int image_enabled, int styled_text_enabled,
                             int32_t token, int32_t window,
                             const double *data, int32_t length,
                             const uint8_t *text, int32_t text_length) {
@@ -228,15 +228,16 @@ static int32_t present_mixed(int32_t abi, int32_t expected_abi, int stride,
     if (kind != 0 && kind != 1 &&
         (!origin_enabled || kind != 2) &&
         (!shape_enabled || (kind != 3 && kind != 4)) &&
-        (!image_enabled || kind != 5))
+        (!image_enabled || kind != 5) &&
+        (!styled_text_enabled || kind != 6))
       return GPUI_UNSUPPORTED;
-    if (origin_enabled && kind != 2 &&
+    if (origin_enabled && kind != 2 && kind != 6 &&
         (record[23] != 0 || record[24] != 0))
       return GPUI_INVALID;
     if (!valid_common_item(q))
       return GPUI_INVALID;
     if (shape_enabled) {
-      if (kind == 0 || kind == 1 || kind == 2 || kind == 5) {
+      if (kind == 0 || kind == 1 || kind == 2 || kind == 5 || kind == 6) {
         if (record[25] != 0 || record[26] != 0)
           return GPUI_INVALID;
       } else if (kind == 3) {
@@ -276,6 +277,21 @@ static int32_t present_mixed(int32_t abi, int32_t expected_abi, int stride,
           return GPUI_INVALID;
       }
     }
+    if (styled_text_enabled) {
+      if (kind != 6) {
+        if (record[34] != 0 || record[35] != 0 || record[36] != 0)
+          return GPUI_INVALID;
+      } else {
+        if (record[34] < 0 || record[35] <= 0 ||
+            record[34] > text_length || record[35] > text_length - record[34] ||
+            floor(record[34]) != record[34] || floor(record[35]) != record[35] ||
+            record[36] < 1 || record[36] > 1000 ||
+            floor(record[36]) != record[36])
+          return GPUI_INVALID;
+        if (record[35] > GPUI_LINUX_TEXT_MAX_FAMILY_BYTES)
+          return GPUI_RESOURCE;
+      }
+    }
     if (kind == 0 || kind == 3 || kind == 4 || kind == 5) {
       if (record[20] != 0 || record[21] != 0 || record[22] != 0)
         return GPUI_INVALID;
@@ -300,13 +316,18 @@ static int32_t present_mixed(int32_t abi, int32_t expected_abi, int stride,
   if (!h->configured || h->frame)
     return GPUI_BUSY;
 
-  struct staged_text texts[GPUI_MAX_TEXT_ITEMS] = {0};
+  struct staged_text *texts = NULL;
+  if (text_count > 0) {
+    texts = calloc((size_t)text_count, sizeof(*texts));
+    if (!texts)
+      return GPUI_RESOURCE;
+  }
   int staged = 0;
   size_t total_mask_bytes = 0;
   static const uint8_t sans[] = "sans";
   for (int i = 5; i < length; i += stride) {
     const double *record = data + i, *q = record + 1;
-    if (record[0] != 1 && record[0] != 2)
+    if (record[0] != 1 && record[0] != 2 && record[0] != 6)
       continue;
     struct staged_text *item = texts + staged;
     item->item_index = (i - 5) / stride;
@@ -314,7 +335,21 @@ static int32_t present_mixed(int32_t abi, int32_t expected_abi, int stride,
     int offset = (int)record[20], bytes = (int)record[21];
     const uint8_t *span = bytes ? text + offset : (const uint8_t *)"";
     int32_t budget = (int32_t)(GPUI_MAX_FRAME_MASK_BYTES - total_mask_bytes);
-    if (record[0] == 2) {
+    if (record[0] == 6) {
+      int fam_offset = (int)record[34], fam_bytes = (int)record[35];
+      const uint8_t *fam_span = text + fam_offset;
+      struct gpui_linux_text_mask_v2 mask = {0};
+      s = text_status(gpui_linux_text_raster_v3(
+          GPUI_LINUX_TEXT_RASTER_STYLED_ABI, span, bytes, fam_span, fam_bytes,
+          record[22], (int32_t)record[36], record[23], record[24],
+          q[0], q[1], q[2], q[3], budget, &mask));
+      if (!s) {
+        item->mask = mask.mask; // Transfer the successful pixel ownership.
+        item->u0 = mask.u0; item->v0 = mask.v0;
+        item->u1 = mask.u1; item->v1 = mask.v1;
+        memset(&mask, 0, sizeof(mask));
+      }
+    } else if (record[0] == 2) {
       struct gpui_linux_text_mask_v2 mask = {0};
       s = text_status(gpui_linux_text_raster_v2(
           GPUI_LINUX_TEXT_RASTER_ABI, span, bytes, sans, 4, record[22],
@@ -444,7 +479,7 @@ static int32_t present_mixed(int32_t abi, int32_t expected_abi, int stride,
     const double *record = data + i, *q = record + 1;
     int kind = (int)record[0];
     struct staged_text *item = NULL;
-    if (kind == 1 || kind == 2)
+    if (kind == 1 || kind == 2 || kind == 6)
       item = texts + text_index++;
     if (!item_scissor(h, q) || (item && !item->texture))
       continue;
@@ -534,6 +569,8 @@ static int32_t present_mixed(int32_t abi, int32_t expected_abi, int stride,
   glDisable(GL_SCISSOR_TEST);
   glBindTexture(GL_TEXTURE_2D, 0);
   release_staged_text(texts, staged, 1);
+  free(texts);
+  texts = NULL;
   if (glGetError() != GL_NO_ERROR)
     return GPUI_DEVICE_LOST;
   uint8_t *captured = NULL;
@@ -597,35 +634,43 @@ static int32_t present_mixed(int32_t abi, int32_t expected_abi, int stride,
 texture_failure:
   glBindTexture(GL_TEXTURE_2D, 0);
   release_staged_text(texts, staged, 1);
+  free(texts);
   return s;
 preflight_failure:
   release_staged_text(texts, staged, 0);
+  free(texts);
   return s;
 }
 
 int32_t GPUI_RENDER_EXPORT(present_v2)(int32_t abi, int32_t token, int32_t window,
                         const double *data, int32_t length,
                         const uint8_t *text, int32_t text_length) {
-  return present_mixed(abi, GPUI_MIXED_FRAME_ABI, GPUI_MIXED_STRIDE, 0, 0, 0,
+  return present_mixed(abi, GPUI_MIXED_FRAME_ABI, GPUI_MIXED_STRIDE, 0, 0, 0, 0,
       token, window, data, length, text, text_length);
 }
 int32_t GPUI_RENDER_EXPORT(present_v3)(int32_t abi, int32_t token, int32_t window,
                         const double *data, int32_t length,
                         const uint8_t *text, int32_t text_length) {
-  return present_mixed(abi, GPUI_ORIGIN_FRAME_ABI, GPUI_ORIGIN_STRIDE, 1, 0, 0,
+  return present_mixed(abi, GPUI_ORIGIN_FRAME_ABI, GPUI_ORIGIN_STRIDE, 1, 0, 0, 0,
       token, window, data, length, text, text_length);
 }
 int32_t GPUI_RENDER_EXPORT(present_v4)(int32_t abi, int32_t token, int32_t window,
                         const double *data, int32_t length,
                         const uint8_t *text, int32_t text_length) {
-  return present_mixed(abi, GPUI_SHAPE_FRAME_ABI, GPUI_SHAPE_STRIDE, 1, 1, 0,
+  return present_mixed(abi, GPUI_SHAPE_FRAME_ABI, GPUI_SHAPE_STRIDE, 1, 1, 0, 0,
       token, window, data, length, text, text_length);
 }
 int32_t GPUI_RENDER_EXPORT(present_v5)(int32_t abi, int32_t token, int32_t window,
                         const double *data, int32_t length,
                         const uint8_t *text, int32_t text_length) {
-  return present_mixed(abi, GPUI_IMAGE_FRAME_ABI, GPUI_IMAGE_STRIDE, 1, 1, 1,
+  return present_mixed(abi, GPUI_IMAGE_FRAME_ABI, GPUI_IMAGE_STRIDE, 1, 1, 1, 0,
       token, window, data, length, text, text_length);
+}
+int32_t GPUI_RENDER_EXPORT(present_v6)(int32_t abi, int32_t token, int32_t window,
+                        const double *data, int32_t length,
+                        const uint8_t *text, int32_t text_length) {
+  return present_mixed(abi, GPUI_STYLED_TEXT_FRAME_ABI, GPUI_STYLED_TEXT_STRIDE,
+      1, 1, 1, 1, token, window, data, length, text, text_length);
 }
 
 int32_t GPUI_RENDER_EXPORT(test_frame_metrics_v1)(int32_t token, int32_t window,

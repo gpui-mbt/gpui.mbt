@@ -59,6 +59,7 @@ struct gpui_linux_text_mask {
  * and UVs (unknown count may be nonzero). Failure leaves the whole output
  * unchanged; release_v2 clears all fields and is safe to repeat. */
 #define GPUI_LINUX_TEXT_RASTER_ABI 2
+#define GPUI_LINUX_TEXT_RASTER_STYLED_ABI 3
 /* Fixed logical-pixel roundtrip tolerance, below the 1/1024 Pango unit. */
 #define GPUI_LINUX_TEXT_COORDINATE_TOLERANCE (1.0 / 4096.0)
 struct gpui_linux_text_mask_v2 {
@@ -71,6 +72,12 @@ int32_t gpui_linux_text_raster_v2(
     double origin_x, double origin_y, double clip_x, double clip_y,
     double clip_width, double clip_height, int32_t pixel_budget,
     struct gpui_linux_text_mask_v2 *output);
+int32_t gpui_linux_text_raster_v3(
+    int32_t abi, const uint8_t *text, int32_t text_length,
+    const uint8_t *family, int32_t family_length, double font_size_px,
+    int32_t font_weight, double origin_x, double origin_y,
+    double clip_x, double clip_y, double clip_width, double clip_height,
+    int32_t pixel_budget, struct gpui_linux_text_mask_v2 *output);
 void gpui_linux_text_mask_release_v2(struct gpui_linux_text_mask_v2 *mask);
 
 /* Real linked ABI/runtime admission; grayscale glyph-color metadata requires
