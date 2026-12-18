@@ -47,7 +47,7 @@ pub(all) enum PaintShape {
   RoundedBorder(
     bounds~ : @primitives.Rect,
     radius~ : Double,
-    border_width~ : Double
+    border_width~ : Double,
   )
   Polygon(ConvexPolygon)
 }

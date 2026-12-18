@@ -908,7 +908,8 @@ fn preflight_supported_scene(
       @scene.PaintItem(shape~, fill~, ..) =>
         match (shape, fill) {
           (
-            @scene.RoundedQuad(..) | @scene.RoundedBorder(..),
+            @scene.RoundedQuad(..)
+            | @scene.RoundedBorder(..),
             @scene.FloatSolid(_),
           ) => {
             match shape.validate() {
@@ -937,7 +938,7 @@ fn preflight_supported_scene(
 ///|
 fn write_record_common(
   data : FixedArray[Double],
-  offset : Int,
+  offset : Int32,
   viewport : @primitives.Rect,
   chains : Array[@scene.ClipChain],
   bounds : @primitives.Rect,
