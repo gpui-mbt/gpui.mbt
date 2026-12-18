@@ -119,5 +119,33 @@ static int create_programs(struct host *h) {
     h->rounded_size_uniform = glGetUniformLocation(h->rounded_program, "size");
     h->rounded_shape_uniform = glGetUniformLocation(h->rounded_program, "shape");
   }
+  if (!h->image_program) {
+    GLuint v = shader(GL_VERTEX_SHADER,
+        "attribute vec2 pos; attribute vec2 uv; varying vec2 texcoord; "
+        "void main(){gl_Position=vec4(pos,0.,1.);texcoord=uv;}");
+    GLuint f = shader(GL_FRAGMENT_SHADER,
+        "precision mediump float; uniform float opacity; uniform sampler2D image; "
+        "varying vec2 texcoord; "
+        "void main(){vec4 tex=texture2D(image,texcoord);float a=tex.a*opacity;"
+        "gl_FragColor=vec4(tex.rgb*a,a);}");
+    if (!v || !f) {
+      if (v) glDeleteShader(v);
+      if (f) glDeleteShader(f);
+      return GPUI_DEVICE_LOST;
+    }
+    h->image_program = glCreateProgram();
+    glAttachShader(h->image_program, v);
+    glAttachShader(h->image_program, f);
+    glBindAttribLocation(h->image_program, 0, "pos");
+    glBindAttribLocation(h->image_program, 1, "uv");
+    glLinkProgram(h->image_program);
+    glDeleteShader(v);
+    glDeleteShader(f);
+    GLint ok;
+    glGetProgramiv(h->image_program, GL_LINK_STATUS, &ok);
+    if (!ok) return GPUI_DEVICE_LOST;
+    h->image_opacity_uniform = glGetUniformLocation(h->image_program, "opacity");
+    h->image_sampler_uniform = glGetUniformLocation(h->image_program, "image");
+  }
   return GPUI_OK;
 }
