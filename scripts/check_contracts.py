@@ -678,7 +678,7 @@ def validate_runtime_dependencies(root: Path) -> list[str]:
             "text_host",
         },
         "platform/linux_text": {"text_layout", "text", "primitives"},
-        "platform/windows_text": {"text", "text_layout", "primitives"},
+        "platform/windows_text": {"text_layout", "text", "primitives"},
         # Native text measurers are platform leaves. The frame-readback seam is
         # portable in shape and depends only on the shared platform contract.
         "platform/macos_text": {"text_layout", "text", "primitives"},
@@ -710,6 +710,11 @@ def validate_runtime_dependencies(root: Path) -> list[str]:
         # Xlib/EGL is a separate native leaf. Shared rendering stays private;
         # neither backend imports the other, and portable packages cannot import it.
         "x11": {
+            "platform", "platform/linux_text", "platform/testing",
+            "text", "primitives", "diagnostics", "scene",
+        },
+        # Displayless multi-window Linux EGL/GLES2 backend for headless rendering.
+        "headless_egl": {
             "platform", "platform/linux_text", "platform/testing",
             "text", "primitives", "diagnostics", "scene",
         },

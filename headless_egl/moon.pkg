@@ -1,0 +1,25 @@
+import {
+  "f4ah6o/gpui/platform",
+  "f4ah6o/gpui/platform/linux_text",
+  "f4ah6o/gpui/text",
+  "f4ah6o/gpui/primitives",
+  "f4ah6o/gpui/diagnostics",
+  "f4ah6o/gpui/scene",
+  "f4ah6o/gpui/platform/testing",
+  "moonbitlang/core/encoding/utf8",
+}
+
+supported_targets = "native"
+
+options(
+  "native-stub": [ "backend.c" ],
+  link: {
+    "native": {
+      "cc": "script/linux_text_cc.sh",
+      "cc-flags": "-O2 -std=c11 -Wall -Wextra",
+      "cc-link-flags": "-lEGL -lGLESv2 -lpthread -lm",
+      "stub-cc": "script/linux_text_cc.sh",
+      "stub-cc-flags": "-std=c11 -Wall -Wextra",
+    },
+  },
+)
