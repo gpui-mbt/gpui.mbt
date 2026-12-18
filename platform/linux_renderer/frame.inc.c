@@ -189,6 +189,7 @@ static int item_scissor(struct host *h, const double *q) {
 static int32_t present_mixed(int32_t abi, int32_t expected_abi, int stride,
                             int origin_enabled, int shape_enabled,
                             int image_enabled, int styled_text_enabled,
+                            int force_capture,
                             int32_t token, int32_t window,
                             const double *data, int32_t length,
                             const uint8_t *text, int32_t text_length) {
@@ -578,7 +579,7 @@ static int32_t present_mixed(int32_t abi, int32_t expected_abi, int stride,
   int capture_height = 0;
   int64_t capture_width64 = (int64_t)h->width * h->scale;
   int64_t capture_height64 = (int64_t)h->height * h->scale;
-  if (native_e2e_enabled()) {
+  if (force_capture || native_e2e_enabled()) {
     int64_t capture_pixels = capture_width64 * capture_height64;
     if (capture_width64 <= 0 || capture_height64 <= 0 ||
         capture_width64 > 16384 || capture_height64 > 16384 ||
@@ -645,42 +646,41 @@ preflight_failure:
 int32_t GPUI_RENDER_EXPORT(present_v2)(int32_t abi, int32_t token, int32_t window,
                         const double *data, int32_t length,
                         const uint8_t *text, int32_t text_length) {
-  return present_mixed(abi, GPUI_MIXED_FRAME_ABI, GPUI_MIXED_STRIDE, 0, 0, 0, 0,
+  return present_mixed(abi, GPUI_MIXED_FRAME_ABI, GPUI_MIXED_STRIDE, 0, 0, 0, 0, 0,
       token, window, data, length, text, text_length);
 }
 int32_t GPUI_RENDER_EXPORT(present_v3)(int32_t abi, int32_t token, int32_t window,
                         const double *data, int32_t length,
                         const uint8_t *text, int32_t text_length) {
-  return present_mixed(abi, GPUI_ORIGIN_FRAME_ABI, GPUI_ORIGIN_STRIDE, 1, 0, 0, 0,
+  return present_mixed(abi, GPUI_ORIGIN_FRAME_ABI, GPUI_ORIGIN_STRIDE, 1, 0, 0, 0, 0,
       token, window, data, length, text, text_length);
 }
 int32_t GPUI_RENDER_EXPORT(present_v4)(int32_t abi, int32_t token, int32_t window,
                         const double *data, int32_t length,
                         const uint8_t *text, int32_t text_length) {
-  return present_mixed(abi, GPUI_SHAPE_FRAME_ABI, GPUI_SHAPE_STRIDE, 1, 1, 0, 0,
+  return present_mixed(abi, GPUI_SHAPE_FRAME_ABI, GPUI_SHAPE_STRIDE, 1, 1, 0, 0, 0,
       token, window, data, length, text, text_length);
 }
 int32_t GPUI_RENDER_EXPORT(present_v5)(int32_t abi, int32_t token, int32_t window,
                         const double *data, int32_t length,
                         const uint8_t *text, int32_t text_length) {
-  return present_mixed(abi, GPUI_IMAGE_FRAME_ABI, GPUI_IMAGE_STRIDE, 1, 1, 1, 0,
+  return present_mixed(abi, GPUI_IMAGE_FRAME_ABI, GPUI_IMAGE_STRIDE, 1, 1, 1, 0, 0,
       token, window, data, length, text, text_length);
 }
 int32_t GPUI_RENDER_EXPORT(present_v6)(int32_t abi, int32_t token, int32_t window,
                         const double *data, int32_t length,
                         const uint8_t *text, int32_t text_length) {
   return present_mixed(abi, GPUI_STYLED_TEXT_FRAME_ABI, GPUI_STYLED_TEXT_STRIDE,
-      1, 1, 1, 1, token, window, data, length, text, text_length);
+      1, 1, 1, 1, 0, token, window, data, length, text, text_length);
+}
+int32_t GPUI_RENDER_EXPORT(present_capture_v6)(int32_t abi, int32_t token, int32_t window,
+                        const double *data, int32_t length,
+                        const uint8_t *text, int32_t text_length) {
+  return present_mixed(abi, GPUI_STYLED_TEXT_FRAME_ABI, GPUI_STYLED_TEXT_STRIDE,
+      1, 1, 1, 1, 1, token, window, data, length, text, text_length);
 }
 
-int32_t GPUI_RENDER_EXPORT(test_frame_metrics_v1)(int32_t token, int32_t window,
-                                   double *output) {
-  struct host *h;
-  int status = window_check(token, window, &h);
-  if (status)
-    return status;
-  if (!native_e2e_enabled())
-    return GPUI_UNSUPPORTED;
+static int32_t copy_captured_metrics(struct host *h, double *output) {
   if (!output)
     return GPUI_INVALID;
   if (!h->frame_pixels || h->frame_width <= 0 || h->frame_height <= 0)
@@ -691,14 +691,8 @@ int32_t GPUI_RENDER_EXPORT(test_frame_metrics_v1)(int32_t token, int32_t window,
   return GPUI_OK;
 }
 
-int32_t GPUI_RENDER_EXPORT(test_frame_copy_v1)(int32_t token, int32_t window,
-                                uint8_t *output, int32_t capacity) {
-  struct host *h;
-  int status = window_check(token, window, &h);
-  if (status)
-    return status;
-  if (!native_e2e_enabled())
-    return GPUI_UNSUPPORTED;
+static int32_t copy_captured_pixels(struct host *h, uint8_t *output,
+                                    int32_t capacity) {
   if (!h->frame_pixels || h->frame_width <= 0 || h->frame_height <= 0)
     return GPUI_BUSY;
   int64_t required = (int64_t)h->frame_width * h->frame_height * 4;
@@ -708,6 +702,46 @@ int32_t GPUI_RENDER_EXPORT(test_frame_copy_v1)(int32_t token, int32_t window,
     return GPUI_INVALID;
   memcpy(output, h->frame_pixels, (size_t)required);
   return GPUI_OK;
+}
+
+int32_t GPUI_RENDER_EXPORT(capture_frame_metrics_v1)(int32_t token, int32_t window,
+                                                     double *output) {
+  struct host *h;
+  int status = window_check(token, window, &h);
+  if (status)
+    return status;
+  return copy_captured_metrics(h, output);
+}
+
+int32_t GPUI_RENDER_EXPORT(capture_frame_copy_v1)(int32_t token, int32_t window,
+                                                  uint8_t *output, int32_t capacity) {
+  struct host *h;
+  int status = window_check(token, window, &h);
+  if (status)
+    return status;
+  return copy_captured_pixels(h, output, capacity);
+}
+
+int32_t GPUI_RENDER_EXPORT(test_frame_metrics_v1)(int32_t token, int32_t window,
+                                   double *output) {
+  struct host *h;
+  int status = window_check(token, window, &h);
+  if (status)
+    return status;
+  if (!native_e2e_enabled())
+    return GPUI_UNSUPPORTED;
+  return copy_captured_metrics(h, output);
+}
+
+int32_t GPUI_RENDER_EXPORT(test_frame_copy_v1)(int32_t token, int32_t window,
+                                uint8_t *output, int32_t capacity) {
+  struct host *h;
+  int status = window_check(token, window, &h);
+  if (status)
+    return status;
+  if (!native_e2e_enabled())
+    return GPUI_UNSUPPORTED;
+  return copy_captured_pixels(h, output, capacity);
 }
 
 int32_t GPUI_RENDER_EXPORT(present)(int32_t token, int32_t window, const double *data,
