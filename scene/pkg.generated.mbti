@@ -291,12 +291,14 @@ pub(all) enum SceneItem {
   QuadItem(id~ : UInt64, bounds~ : @primitives.Rect, color~ : @primitives.Color, transform~ : AffineTransform, opacity~ : Double, clip_chain_id~ : Int32?)
   TextItem(id~ : UInt64, bounds~ : @primitives.Rect, text~ : String, font_size~ : Double, color~ : @primitives.Color, transform~ : AffineTransform, opacity~ : Double, clip_chain_id~ : Int32?)
   TextRunItem(id~ : UInt64, bounds~ : @primitives.Rect, text_origin~ : @primitives.Point, text~ : String, font_size~ : Double, color~ : @primitives.Color, transform~ : AffineTransform, opacity~ : Double, clip_chain_id~ : Int32?)
+  StyledTextRunItem(id~ : UInt64, bounds~ : @primitives.Rect, text_origin~ : @primitives.Point, text~ : String, font_family~ : String, font_size~ : Double, font_weight~ : Int32, color~ : @primitives.Color, transform~ : AffineTransform, opacity~ : Double, clip_chain_id~ : Int32?)
 }
 pub fn SceneItem::clip_chain_id(Self) -> Int32?
 pub fn SceneItem::id(Self) -> UInt64
 pub fn SceneItem::image(UInt64, UInt64, Int32, @primitives.Rect, @primitives.Rect, AffineTransform, Double, Int32?) -> Result[Self, SnapshotError]
 pub fn SceneItem::paint(UInt64, PaintShape, PaintFill, AffineTransform, Double, Int32?) -> Result[Self, SnapshotError]
 pub fn SceneItem::quad(UInt64, @primitives.Rect, @primitives.Color, AffineTransform, Double, Int32?) -> Result[Self, SnapshotError]
+pub fn SceneItem::styled_text_run(UInt64, @primitives.Rect, @primitives.Point, String, String, Double, Int32, @primitives.Color, AffineTransform, Double, Int32?) -> Result[Self, SnapshotError]
 pub fn SceneItem::text(UInt64, @primitives.Rect, String, Double, @primitives.Color, AffineTransform, Double, Int32?) -> Result[Self, SnapshotError]
 pub fn SceneItem::text_run(UInt64, @primitives.Rect, @primitives.Point, String, Double, @primitives.Color, AffineTransform, Double, Int32?) -> Result[Self, SnapshotError]
 
@@ -356,6 +358,8 @@ pub enum SnapshotError {
   InvalidScale
   InvalidOpacity
   InvalidFontSize
+  InvalidFontFamily
+  InvalidFontWeight
   TextTooLong
   NonFiniteTransform
   UnknownClipChain
