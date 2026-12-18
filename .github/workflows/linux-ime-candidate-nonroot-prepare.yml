@@ -85,7 +85,7 @@ jobs:
           test -z "$(git -C "$root/source" status --porcelain)"
           python3 "$root/source/infra/linux-desktop/wayland-ime/prepare_hosted_candidate.py" --source "$root/source" --out "$raw" --hosted-v2
           python3 - "$root" "$raw" "$commit" "$tree" <<'PY'
-          import hashlib, json, os, pathlib, stat, sys
+          import hashlib, json, os, pathlib, stat, subprocess, sys
           anchor, raw = map(pathlib.Path, sys.argv[1:3])
           root = anchor/'closure'
           digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
@@ -121,6 +121,50 @@ jobs:
                   result[name] = digest(p)
               return result
           prefix = root/'profile/prefix'
+          field = root/'app-build/field-build.json'
+          p_receipt = json.loads((raw/'prepare-receipt.json').read_text())
+          i_receipt = json.loads((raw/'execution-inventory.json').read_text())
+          def require(value, message):
+              if not value:
+                  raise RuntimeError(message)
+          require(digest(field)==p_receipt['field_build_sha256']==i_receipt['build_audit']['field_manifest_sha256'],
+                  'projection must use the validated exact build manifest')
+          runtime = json.loads(field.read_text())['runtime']
+          require(runtime['compiler_command'] in (['cc'],['/usr/bin/cc'])
+                  and runtime['pkg_config_command'] in (['pkg-config'],['/usr/bin/pkg-config']),
+                  'unexpected command name or wrapper')
+          # Use existing recovery recipe's exact role/path shape, not old hashes.
+          projected = {}
+          host_tool_owners = {}
+          for row in runtime['files']:
+              role = row.get('role','')
+              if not role.startswith('tool:'):
+                  continue
+              name = role.removeprefix('tool:')
+              require(name in shape['build_tools'] and name not in projected,'unexpected or duplicate tool role')
+              spec = shape['build_tools'][name]
+              location = spec['location']
+              key = 'relative_path' if location=='profile' else 'path'
+              path = (root/'profile'/spec[key]) if location=='profile' else pathlib.Path(spec[key])
+              canonical = path.resolve(strict=True)
+              require(canonical==pathlib.Path(row['path']) and canonical.is_file(),'unexpected captured tool path')
+              with canonical.open('rb') as f:
+                  sha = hashlib.file_digest(f,'sha256').hexdigest()
+              require(canonical.stat().st_size==row['size'] and sha==row['sha256'],'captured tool file identity changed')
+              projected[name] = {'location':location,key:spec[key],'sha256':sha}
+              if location=='host':
+                  result = subprocess.run(['/usr/bin/dpkg-query','-S','--',str(canonical)],
+                      capture_output=True,text=True,check=True,timeout=5)
+                  found = {}
+                  for line in result.stdout.splitlines():
+                      owner,sep,owned_path = line.partition(': ')
+                      if sep and owned_path==str(canonical):
+                          for package in owner.split(', '):
+                              require(package in i_receipt['host_packages'],'unattested build tool package')
+                              found[package]=i_receipt['host_packages'][package]
+                  require(found,'missing exact Debian build tool ownership')
+                  host_tool_owners[name]=found
+          require(set(projected)==set(shape['build_tools']) and len(projected)==8,'incomplete build-tool projection')
           result = dict(schema='gpui-hosted-nonroot-prepare-v1', source_commit=sys.argv[3],
               source_tree=sys.argv[4], uid=os.getuid(), gid=os.getgid(), groups=os.getgroups(),
               no_new_privs=True, zero_capability_sets=['CapInh','CapPrm','CapEff','CapBnd','CapAmb'], logical_root=str(root), native_status='NOT_RUN', approved_for_execution=False,
@@ -128,6 +172,7 @@ jobs:
               execution_inventory_sha256=digest(raw/'execution-inventory.json'),
               compiled_core_products_sha256=hashlib.sha256(json.dumps(rows,separators=(',',':'),ensure_ascii=False).encode()).hexdigest(),
               raw_core_db_sha256=digest(db), observed_prefix_tree_sha256=tree_digest(prefix),
+              observed_build_tools=projected, observed_host_build_tool_owners=host_tool_owners,
               observed_fixed_prefix_files=read_fixed(prefix,shape['fixed_prefix_files']),
               observed_fixed_config_files=read_fixed(root/'profile',shape['fixed_config_files']),
               observed_generated_ibus_files=read_fixed(root/'profile/config/ibus/component',shape['generated_component_names']))
