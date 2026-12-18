@@ -1694,11 +1694,7 @@ pub fn Host::present_and_capture(
   let metrics : FixedArray[Double] = FixedArray::make(3, 0.0)
   match
     outcome(
-      native_capture_frame_metrics(
-        self.token,
-        window.value().to_int(),
-        metrics,
-      ),
+      native_capture_frame_metrics(self.token, window.value().to_int(), metrics),
       "present_and_capture",
     ) {
     Ok(_) => ()
