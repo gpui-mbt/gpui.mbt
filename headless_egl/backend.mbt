@@ -262,7 +262,7 @@ fn outcome(
 pub fn Host::start() -> Result[Host, @diagnostics.FrameworkError] {
   let token = native_start(1)
   if token > 0 {
-    Ok({ token, stopped: false })
+    Ok({ token, stopped: false, })
   } else {
     Err(backend_error(-token, "start"))
   }

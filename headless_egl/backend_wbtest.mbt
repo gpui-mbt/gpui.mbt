@@ -70,10 +70,7 @@ test "headless_egl multi-window present_and_capture rounded quad image and style
     1.0,
   ).unwrap()
   let img_data = @scene.ImageData::new(
-    2,
-    2,
-    1,
-    "0000000000000000000000000000000000000000000000000000000000000042",
+    2, 2, 1, "0000000000000000000000000000000000000000000000000000000000000042",
   ).unwrap()
   assert_eq(b1.register_image(img_id, img_data), Ok(()))
   let red = @scene.FloatRgba::new(1.0, 0.0, 0.0, 1.0).unwrap()
