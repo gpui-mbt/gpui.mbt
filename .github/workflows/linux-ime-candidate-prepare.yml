@@ -48,10 +48,21 @@ jobs:
           persist-credentials: false
       - name: Build and record source/runtime evidence without launching the candidate
         run: |
-          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          source_dir="$(realpath -- "$GITHUB_WORKSPACE")"
+          test "$(realpath -- "$PWD")" = "$source_dir"
+          test "$(git -c "safe.directory=$source_dir" -C "$source_dir" rev-parse HEAD)" = "$EXPECTED_HEAD"
+          owned="$(mktemp -d /tmp/gpui-ime-source.XXXXXX)"
+          clean_env=(env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 HOME="$owned")
+          "${clean_env[@]}" git -c "safe.directory=$source_dir" -c core.hooksPath=/dev/null \
+            clone --no-local --no-checkout --depth 1 -- "$source_dir" "$owned/source"
+          "${clean_env[@]}" git -c core.hooksPath=/dev/null -C "$owned/source" checkout --detach "$EXPECTED_HEAD"
+          test "$("${clean_env[@]}" git -C "$owned/source" rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$("${clean_env[@]}" git -C "$owned/source" rev-parse 'HEAD^{tree}')" = \
+               "$(git -c "safe.directory=$source_dir" -C "$source_dir" rev-parse 'HEAD^{tree}')"
+          test -z "$("${clean_env[@]}" git -C "$owned/source" status --porcelain)"
           mkdir -m 0700 "$RUNNER_TEMP/ime-candidate-output"
           python3 infra/linux-desktop/wayland-ime/prepare_hosted_candidate.py \
-            --source "$PWD" --out "$RUNNER_TEMP/ime-candidate-output"
+            --source "$owned/source" --out "$RUNNER_TEMP/ime-candidate-output"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: success()
         with:
