@@ -44,6 +44,11 @@ pub extend ConvexPolygon with Eq::{equal, not_equal}
 #derive(Eq)
 pub(all) enum PaintShape {
   RoundedQuad(bounds~ : @primitives.Rect, radius~ : Double)
+  RoundedBorder(
+    bounds~ : @primitives.Rect,
+    radius~ : Double,
+    border_width~ : Double
+  )
   Polygon(ConvexPolygon)
 }
 
@@ -56,6 +61,19 @@ pub fn PaintShape::rounded_quad(
   radius : Double,
 ) -> Result[PaintShape, PaintError] {
   let shape = RoundedQuad(bounds~, radius~)
+  match shape.validate() {
+    Ok(_) => Ok(shape)
+    Err(e) => Err(e)
+  }
+}
+
+///|
+pub fn PaintShape::rounded_border(
+  bounds : @primitives.Rect,
+  radius : Double,
+  border_width : Double,
+) -> Result[PaintShape, PaintError] {
+  let shape = RoundedBorder(bounds~, radius~, border_width~)
   match shape.validate() {
     Ok(_) => Ok(shape)
     Err(e) => Err(e)
@@ -110,25 +128,40 @@ pub fn ConvexPolygon::bounds(self : ConvexPolygon) -> @primitives.Rect {
 ///|
 pub fn PaintShape::bounds(self : PaintShape) -> @primitives.Rect {
   match self {
-    RoundedQuad(bounds~, ..) => bounds
+    RoundedQuad(bounds~, ..) | RoundedBorder(bounds~, ..) => bounds
     Polygon(p) => p.bounds
   }
+}
+
+///|
+fn paint_rounded_rect_valid(bounds : @primitives.Rect, radius : Double) -> Bool {
+  paint_coordinate(bounds.left()) &&
+  paint_coordinate(bounds.top()) &&
+  paint_coordinate(bounds.right()) &&
+  paint_coordinate(bounds.bottom()) &&
+  bounds.size().width() > 0.0 &&
+  bounds.size().height() > 0.0 &&
+  snapshot_finite(radius) &&
+  radius >= 0.0 &&
+  radius <= bounds.size().width() / 2.0 &&
+  radius <= bounds.size().height() / 2.0
 }
 
 ///|
 pub fn PaintShape::validate(self : PaintShape) -> Result[Unit, PaintError] {
   match self {
     RoundedQuad(bounds~, radius~) =>
-      if !paint_coordinate(bounds.left()) ||
-        !paint_coordinate(bounds.top()) ||
-        !paint_coordinate(bounds.right()) ||
-        !paint_coordinate(bounds.bottom()) ||
-        bounds.size().width() <= 0.0 ||
-        bounds.size().height() <= 0.0 ||
-        !snapshot_finite(radius) ||
-        radius < 0.0 ||
-        radius > bounds.size().width() / 2.0 ||
-        radius > bounds.size().height() / 2.0 {
+      if !paint_rounded_rect_valid(bounds, radius) {
+        Err(InvalidGeometry)
+      } else {
+        Ok(())
+      }
+    RoundedBorder(bounds~, radius~, border_width~) =>
+      if !paint_rounded_rect_valid(bounds, radius) ||
+        !snapshot_finite(border_width) ||
+        border_width <= 0.0 ||
+        border_width > bounds.size().width() / 2.0 ||
+        border_width > bounds.size().height() / 2.0 {
         Err(InvalidGeometry)
       } else {
         Ok(())
@@ -179,7 +212,7 @@ pub fn PaintShape::normalization_bounds(
   clips : Array[@primitives.Rect],
 ) -> @primitives.Rect? {
   match self {
-    RoundedQuad(bounds~, ..) => Some(bounds)
+    RoundedQuad(bounds~, ..) | RoundedBorder(bounds~, ..) => Some(bounds)
     Polygon(p) => {
       let mut points = p.points()
       for clip in clips {
@@ -193,36 +226,70 @@ pub fn PaintShape::normalization_bounds(
 }
 
 ///|
+fn paint_rounded_rect_contains(
+  bounds : @primitives.Rect,
+  radius : Double,
+  point : @primitives.Point,
+) -> Bool {
+  if !bounds.contains(point) {
+    return false
+  }
+  let cx = if point.x() < bounds.left() + radius {
+    bounds.left() + radius
+  } else if point.x() > bounds.right() - radius {
+    bounds.right() - radius
+  } else {
+    point.x()
+  }
+  let cy = if point.y() < bounds.top() + radius {
+    bounds.top() + radius
+  } else if point.y() > bounds.bottom() - radius {
+    bounds.bottom() - radius
+  } else {
+    point.y()
+  }
+  if radius == 0.0 {
+    return true
+  }
+  let dx = (point.x() - cx) / radius
+  let dy = (point.y() - cy) / radius
+  dx * dx + dy * dy <= 1.0
+}
+
+///|
 /// Binary interior coverage only. Antialiasing is a presentation boundary.
 pub fn PaintShape::contains(
   self : PaintShape,
   point : @primitives.Point,
 ) -> Bool {
   match self {
-    RoundedQuad(bounds~, radius~) => {
-      if !bounds.contains(point) {
+    RoundedQuad(bounds~, radius~) =>
+      paint_rounded_rect_contains(bounds, radius, point)
+    RoundedBorder(bounds~, radius~, border_width~) => {
+      if !paint_rounded_rect_contains(bounds, radius, point) {
         return false
       }
-      let cx = if point.x() < bounds.left() + radius {
-        bounds.left() + radius
-      } else if point.x() > bounds.right() - radius {
-        bounds.right() - radius
-      } else {
-        point.x()
-      }
-      let cy = if point.y() < bounds.top() + radius {
-        bounds.top() + radius
-      } else if point.y() > bounds.bottom() - radius {
-        bounds.bottom() - radius
-      } else {
-        point.y()
-      }
-      if radius == 0.0 {
+      let inner_width = bounds.size().width() - border_width * 2.0
+      let inner_height = bounds.size().height() - border_width * 2.0
+      if inner_width <= 0.0 || inner_height <= 0.0 {
         return true
       }
-      let dx = (point.x() - cx) / radius
-      let dy = (point.y() - cy) / radius
-      dx * dx + dy * dy <= 1.0
+      let inner_radius = if radius > border_width {
+        radius - border_width
+      } else {
+        0.0
+      }
+      match
+        @primitives.Rect::new(
+          bounds.left() + border_width,
+          bounds.top() + border_width,
+          inner_width,
+          inner_height,
+        ) {
+        Ok(inner_bounds) =>
+          !paint_rounded_rect_contains(inner_bounds, inner_radius, point)
+        Err(_) => true
+      }
     }
     Polygon(p) => {
       if !p.bounds.contains(point) {
@@ -338,6 +405,8 @@ fn paint_shape_json(shape : PaintShape) -> String {
   match shape {
     RoundedQuad(bounds~, radius~) =>
       "{\"kind\":\"rounded_quad\",\"bounds\":\{snapshot_rect_json(bounds)},\"radius\":\{snapshot_double(radius)}}"
+    RoundedBorder(bounds~, radius~, border_width~) =>
+      "{\"kind\":\"rounded_border\",\"bounds\":\{snapshot_rect_json(bounds)},\"radius\":\{snapshot_double(radius)},\"border_width\":\{snapshot_double(border_width)}}"
     Polygon(p) => {
       let mut vertices = ""
       for i = 0; i < p.points.length(); i = i + 1 {

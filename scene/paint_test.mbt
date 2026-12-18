@@ -92,6 +92,38 @@ test "enhanced shapes strictly validate direct enums and convex polygon domains"
 }
 
 ///|
+test "rounded border validates geometry contains only ring and serializes deterministically" {
+  let bounds = paint_test_rect(0, 0, 20, 20)
+  for bw in [-1.0, 0.0, 11.0, @double.not_a_number, @double.infinity] {
+    assert_true(
+      @scene.PaintShape::rounded_border(bounds, 4.0, bw) is Err(InvalidGeometry),
+    )
+  }
+  for radius in [-1.0, 11.0, @double.not_a_number, @double.infinity] {
+    assert_true(
+      @scene.PaintShape::rounded_border(bounds, radius, 2.0)
+      is Err(InvalidGeometry),
+    )
+  }
+  let border = @scene.PaintShape::rounded_border(bounds, 4.0, 2.0).unwrap()
+  assert_true(border.bounds() == bounds)
+  assert_true(border.normalization_bounds([]) == Some(bounds))
+  // Edge ring is inside, center hole is outside, clipped corner is outside.
+  assert_true(border.contains(paint_test_point(10, 1)))
+  assert_true(border.contains(paint_test_point(1, 10)))
+  assert_false(border.contains(paint_test_point(10, 10)))
+  assert_false(border.contains(paint_test_point(0.2, 0.2)))
+  // Border filling the entire interior contains center.
+  let solid_border = @scene.PaintShape::rounded_border(bounds, 4.0, 10.0).unwrap()
+  assert_true(solid_border.contains(paint_test_point(10, 10)))
+  let snapshot = paint_test_snapshot([
+    @scene.PaintCommand::paint(3, border, paint_test_fill(), 1.0).unwrap(),
+  ])
+  assert_true(snapshot.canonical_json().contains("\"kind\":\"rounded_border\""))
+  assert_true(snapshot.canonical_json().contains("\"border_width\":2"))
+}
+
+///|
 test "polygon owns vertices and computes actual clipped tight bounds" {
   let points = [
     paint_test_point(10, 30),
