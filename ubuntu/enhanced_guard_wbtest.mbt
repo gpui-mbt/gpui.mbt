@@ -291,93 +291,77 @@ test "enhanced paint fails before native staging including mixed and oversized t
 }
 
 ///|
-test "image paint fails atomically before native staging and host checks" {
-  let viewport = @primitives.Rect::new(0.0, 0.0, 100.0, 80.0).unwrap()
-  let outside = @primitives.Rect::new(200.0, 200.0, 1.0, 1.0).unwrap()
-  let color = @primitives.Color::rgba(12, 34, 56, 255).unwrap()
+test "image items serialize to ABI v5 with cropped UVs while legacy ABI rejects" {
+  let viewport = @primitives.Rect::new(0.0, 0.0, 100.0, 100.0).unwrap()
   let identity = @scene.AffineTransform::identity()
   let metadata = @scene.ImageData::new(
-    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", 2, 2, 2,
-  ).unwrap()
-  let resource = @scene.SceneResource::image(7, metadata)
-  let quad = @scene.SceneItem::quad(1, viewport, color, identity, 1.0, None).unwrap()
-  let text = @scene.SceneItem::text(
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef", 100, 200,
     2,
+  ).unwrap()
+  let resource_id = 0x0000000200000007UL
+  let resource = @scene.SceneResource::image(resource_id, metadata)
+  let cover_bounds = metadata.fit_bounds(viewport, @scene.Cover).unwrap()
+  let image = @scene.SceneItem::image(
+    3,
+    resource_id,
+    1,
+    cover_bounds,
     viewport,
-    "Hi",
-    12.0,
-    color,
     identity,
-    1.0,
+    0.75,
     None,
   ).unwrap()
-  let images = [
-    @scene.SceneItem::image(3, 7, 0, viewport, viewport, identity, 1.0, None).unwrap(),
-    // Public construction and invisible images must never bypass the gate.
-    @scene.ImageItem(
-      id=3,
-      resource_id=7,
-      frame_index=1,
-      bounds=viewport,
-      image_bounds=viewport,
-      transform=identity,
-      opacity=0.0,
-      clip_chain_id=None,
-    ),
-    @scene.SceneItem::image(3, 7, 0, viewport, viewport, identity, 1.0, Some(7)).unwrap(),
-  ]
-  let host : Host = { token: -1, stopped: true, }
-  for image in images {
-    let overloaded : Array[@scene.SceneItem] = []
-    for i = 0; i < 1025; i = i + 1 {
-      overloaded.push(text)
+  let snapshot = @scene.SceneSnapshot::new(
+    viewport,
+    1.5,
+    [resource],
+    [],
+    [image],
+  ).unwrap()
+  match frame_data(snapshot) {
+    Ok(_) => fail("image paint reached legacy quad serialization")
+    Err(error) => {
+      assert_eq(
+        error.code().label(),
+        @diagnostics.UnsupportedCapability.label(),
+      )
+      assert_eq(error.operation(), "present")
     }
-    overloaded.push(image)
-    for
-      items in [
-        [image],
-        [quad, image],
-        [text, image],
-        [image, text],
-        overloaded,
-      ] {
-      let snapshot = @scene.SceneSnapshot::new(
-        viewport,
-        1.0,
-        [resource],
-        [@scene.ClipChain::new(7, [outside])],
-        items,
-      ).unwrap()
-      match frame_data(snapshot) {
-        Ok(_) => fail("image paint reached legacy quad serialization")
-        Err(error) => {
-          assert_eq(
-            error.code().label(),
-            @diagnostics.UnsupportedCapability.label(),
-          )
-          assert_eq(error.operation(), "present")
-        }
-      }
-      match mixed_frame_data(snapshot) {
-        Ok(_) => fail("image paint reached legacy mixed serialization")
-        Err(error) => {
-          assert_eq(
-            error.code().label(),
-            @diagnostics.UnsupportedCapability.label(),
-          )
-          assert_eq(error.operation(), "present")
-        }
-      }
-      match host.present(@platform.WindowId::new(-1), snapshot) {
-        Ok(_) => fail("image paint reached legacy native presentation")
-        Err(error) => {
-          assert_eq(
-            error.code().label(),
-            @diagnostics.UnsupportedCapability.label(),
-          )
-          assert_eq(error.operation(), "present")
-        }
-      }
+  }
+  let frame = mixed_frame_data(snapshot).unwrap()
+  assert_eq(frame.abi, 5)
+  assert_eq(frame.data.length(), 5 + 34)
+  assert_eq(frame.data[5], 5.0)
+  // Cover rect (0, -50, 100, 200) cropped to viewport (0, 0, 100, 100)
+  assert_eq(frame.data[6], 0.0)
+  assert_eq(frame.data[7], 0.0)
+  assert_eq(frame.data[8], 100.0)
+  assert_eq(frame.data[9], 100.0)
+  assert_eq(frame.data[20], 0.75)
+  assert_eq(frame.data[5 + 27], 7.0)
+  assert_eq(frame.data[5 + 28], 2.0)
+  assert_eq(frame.data[5 + 29], 1.0)
+  assert_eq(frame.data[5 + 30], 0.0)
+  assert_eq(frame.data[5 + 31], 0.25)
+  assert_eq(frame.data[5 + 32], 1.0)
+  assert_eq(frame.data[5 + 33], 0.75)
+  assert_true(frame.text == b"")
+  // Non-image legacy placeholder resources still fail closed.
+  let legacy_res = @scene.SceneSnapshot::new(
+    viewport,
+    1.0,
+    [@scene.SceneResource::new(9)],
+    [],
+    [],
+  ).unwrap()
+  assert_true(mixed_frame_data(legacy_res) is Err(_))
+  // Upload preflight rejects mismatched byte length before FFI.
+  let host : Host = { token: -1, stopped: true, }
+  match host.upload_image(7UL, 0, 2, 2, b"\x00\x01\x02") {
+    Ok(_) => fail("invalid upload length accepted")
+    Err(error) => {
+      assert_eq(error.code().label(), @diagnostics.InvalidInput.label())
+      assert_eq(error.operation(), "upload_image")
     }
   }
 }

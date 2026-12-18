@@ -128,9 +128,11 @@ struct host {
   EGLContext context;
   EGLSurface egl_surface;
   EGLConfig config;
-  GLuint program, mask_program, rounded_program;
+  GLuint program, mask_program, rounded_program, image_program;
   GLint color_uniform, mask_color_uniform, mask_sampler_uniform;
   GLint rounded_color_uniform, rounded_size_uniform, rounded_shape_uniform;
+  GLint image_opacity_uniform, image_sampler_uniform;
+  struct gpui_host_image images[GPUI_MAX_HOST_IMAGES];
   int width, height, pending_width, pending_height, scale, configured, seq;
   uint8_t *frame_pixels;
   int frame_width, frame_height, frame_scale;
@@ -1417,10 +1419,16 @@ static void release_renderer(struct host *h, int terminate_display) {
   if (h->egl != EGL_NO_DISPLAY && h->context != EGL_NO_CONTEXT)
     eglDestroyContext(h->egl, h->context);
   h->context = EGL_NO_CONTEXT;
-  h->program = h->mask_program = h->rounded_program = 0;
+  h->program = h->mask_program = h->rounded_program = h->image_program = 0;
   h->color_uniform = h->mask_color_uniform = h->mask_sampler_uniform = -1;
   h->rounded_color_uniform = h->rounded_size_uniform =
       h->rounded_shape_uniform = -1;
+  h->image_opacity_uniform = h->image_sampler_uniform = -1;
+  for (int i = 0; i < GPUI_MAX_HOST_IMAGES; ++i) {
+    h->images[i].texture = 0;
+    if (h->images[i].used)
+      h->images[i].dirty = 1;
+  }
   if (terminate_display && h->egl != EGL_NO_DISPLAY) {
     eglTerminate(h->egl);
     h->egl = EGL_NO_DISPLAY;
@@ -1477,6 +1485,11 @@ static void release_window(struct host *h) {
 static void release_host(struct host *h) {
   release_window(h);
   release_renderer(h, 1);
+  for (int i = 0; i < GPUI_MAX_HOST_IMAGES; ++i) {
+    free(h->images[i].rgba);
+    h->images[i].rgba = NULL;
+    h->images[i].used = 0;
+  }
   ime_drop_proxy(h);
   if (h->ime.manager)
     zwp_text_input_manager_v1_destroy(h->ime.manager);
