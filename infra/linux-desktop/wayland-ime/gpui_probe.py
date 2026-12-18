@@ -381,6 +381,21 @@ def run(args, data, driver, baseline, suite=None):
         report['checkpoints'].append({'stage':label,'observer':found,'pixels':{'file':label+'.png','sha256':sha(output/(label+'.png'))}})
         return found
 
+    def candidate_frame(step, after):
+        found = wait(lambda: (v if v and v['presentation'] > after and v['composing']
+                              and v['commits'] == 0 else None) if (v := state()) else None,
+                     step + ' new accepted preedit')
+        audit = []
+        pixels, _ = await_presented_pixels('candidate-' + step, found['presentation'],
+            current_gpui, capture, lambda value: output / value['file'],
+            audit, timeout_seconds=left(5))
+        point = {'step': step, 'observer': found, 'pixels': pixels,
+                 'frame': audit[-1]['frame']}
+        report.setdefault('candidate_navigation', []).append(point)
+        log_event({'stage':'candidate-navigation','type':'frame','step':step,
+                   'presentation':found['presentation'],'sha256':pixels['sha256']})
+        return found['presentation']
+
     def chord(name, stage, modifiers=('Control_L',)):
         # Same immediate physical chord semantics as the frozen case catalog.
         # Do not silently add a held modifier across owner session recreation.
@@ -486,9 +501,13 @@ def run(args, data, driver, baseline, suite=None):
             chord('a','select-all')
             expect('selected', entered=True, focused=True, selection={'anchor':0,'head':8}, committed='Hello 日本', composing=False)
             for name in 'nihonn': key(name,'roman-preedit')
-            expect('kana-preedit', committed='Hello 日本', preview='にほん', composing=True,
+            kana = expect('kana-preedit', committed='Hello 日本', preview='にほん', composing=True,
                 marked={'start':0,'end':3}, commits=0)
-            for name in ('space','space','Up'): key(name,'conversion')
+            after = kana['presentation']
+            for step, name in (('space-1','space'),('space-2','space'),('up','Up')):
+                key(name,'conversion')
+                if args.candidate_navigation:
+                    after = candidate_frame(step, after)
             expect('conversion', committed='Hello 日本', preview='日本', composing=True, commits=0)
             key('Return','commit')
             committed = expect('committed', committed='日本', preview='日本', composing=False,
@@ -592,9 +611,12 @@ def main(argv=None):
     parser.add_argument('--output', type=Path)
     parser.add_argument('--diagnostic-log', type=Path)
     parser.add_argument('--palette', action='store_true', help='qualify the reusable command-palette flow with the shared native harness')
+    parser.add_argument('--candidate-navigation', action='store_true', help='capture per-key candidate diagnostics, never auto-certify screenshots')
     parser.add_argument('--held-shortcuts', action='store_true', help='hold Ctrl+A/undo/redo for 100ms; required regression tier')
     parser.add_argument('--timeout-seconds', type=int, default=60, choices=range(30, 91))
     args = parser.parse_args(argv)
+    if args.candidate_navigation and (args.check or args.palette):
+        parser.error('--candidate-navigation requires the native text-field run')
     data, driver, baseline = preflight(args.deployment,current=True)
     if args.check:
         if args.diagnostic_log is not None: parser.error('--check cannot write a diagnostic log')
