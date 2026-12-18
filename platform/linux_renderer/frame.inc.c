@@ -1,5 +1,5 @@
 /* Shared validated scene preflight, grayscale text, GLES2 drawing and readback.
- * Including platform supplies struct host, window_check, pump, submit_frame,
+ * Including platform supplies struct host, check, window_check, pump, submit_frame,
  * native_e2e_enabled, and GPUI_RENDER_EXPORT(name). submit_frame owns scheduling
  * and native swap; this file must not call Wayland or Xlib. */
 struct staged_text {
@@ -8,6 +8,108 @@ struct staged_text {
   GLuint texture;
   double u0, v0, u1, v1;
 };
+
+static struct gpui_host_image *find_host_image(struct host *h,
+                                               uint64_t resource_id,
+                                               int32_t frame_index) {
+  for (int i = 0; i < GPUI_MAX_HOST_IMAGES; ++i) {
+    if (h->images[i].used && h->images[i].resource_id == resource_id &&
+        h->images[i].frame_index == frame_index)
+      return &h->images[i];
+  }
+  return NULL;
+}
+
+int32_t GPUI_RENDER_EXPORT(upload_image_v1)(int32_t token,
+                                            int32_t resource_id_lo,
+                                            int32_t resource_id_hi,
+                                            int32_t frame_index,
+                                            int32_t width, int32_t height,
+                                            const uint8_t *rgba,
+                                            int32_t length) {
+  struct host *h;
+  int s = check(token, &h);
+  if (s)
+    return s;
+  if (h->state)
+    return GPUI_STOPPING;
+  if (frame_index < 0 || frame_index >= 256 || width < 1 || width > 16384 ||
+      height < 1 || height > 16384)
+    return GPUI_INVALID;
+  int64_t expected = (int64_t)width * (int64_t)height * 4;
+  if (expected > GPUI_MAX_IMAGE_BYTES)
+    return GPUI_RESOURCE;
+  if (!rgba || length < 0 || (int64_t)length != expected)
+    return GPUI_INVALID;
+  uint64_t rid = ((uint64_t)(uint32_t)resource_id_hi << 32) |
+                 (uint64_t)(uint32_t)resource_id_lo;
+  struct gpui_host_image *slot = find_host_image(h, rid, frame_index);
+  if (!slot) {
+    for (int i = 0; i < GPUI_MAX_HOST_IMAGES; ++i) {
+      if (!h->images[i].used && !h->images[i].texture) {
+        slot = &h->images[i];
+        break;
+      }
+    }
+  }
+  if (!slot) {
+    for (int i = 0; i < GPUI_MAX_HOST_IMAGES; ++i) {
+      if (!h->images[i].used) {
+        slot = &h->images[i];
+        break;
+      }
+    }
+  }
+  if (!slot)
+    return GPUI_RESOURCE;
+  size_t other_bytes = 0;
+  for (int i = 0; i < GPUI_MAX_HOST_IMAGES; ++i) {
+    if (&h->images[i] != slot && h->images[i].used) {
+      size_t item_bytes =
+          (size_t)h->images[i].width * (size_t)h->images[i].height * 4;
+      if (item_bytes > (size_t)GPUI_MAX_IMAGE_BYTES - other_bytes)
+        return GPUI_RESOURCE;
+      other_bytes += item_bytes;
+    }
+  }
+  if ((size_t)expected > (size_t)GPUI_MAX_IMAGE_BYTES - other_bytes)
+    return GPUI_RESOURCE;
+  uint8_t *copy = malloc((size_t)expected);
+  if (!copy)
+    return GPUI_RESOURCE;
+  memcpy(copy, rgba, (size_t)expected);
+  free(slot->rgba);
+  slot->rgba = copy;
+  slot->resource_id = rid;
+  slot->frame_index = frame_index;
+  slot->width = width;
+  slot->height = height;
+  slot->used = 1;
+  slot->dirty = 1;
+  return GPUI_OK;
+}
+
+int32_t GPUI_RENDER_EXPORT(release_image_v1)(int32_t token,
+                                             int32_t resource_id_lo,
+                                             int32_t resource_id_hi) {
+  struct host *h;
+  int s = check(token, &h);
+  if (s)
+    return s;
+  uint64_t rid = ((uint64_t)(uint32_t)resource_id_hi << 32) |
+                 (uint64_t)(uint32_t)resource_id_lo;
+  for (int i = 0; i < GPUI_MAX_HOST_IMAGES; ++i) {
+    if (h->images[i].used && h->images[i].resource_id == rid) {
+      free(h->images[i].rgba);
+      h->images[i].rgba = NULL;
+      h->images[i].used = 0;
+      h->images[i].dirty = 0;
+      h->images[i].width = 0;
+      h->images[i].height = 0;
+    }
+  }
+  return GPUI_OK;
+}
 
 static void release_staged_text(struct staged_text *texts, int count,
                                  int textures_current) {
@@ -86,6 +188,7 @@ static int item_scissor(struct host *h, const double *q) {
 
 static int32_t present_mixed(int32_t abi, int32_t expected_abi, int stride,
                             int origin_enabled, int shape_enabled,
+                            int image_enabled,
                             int32_t token, int32_t window,
                             const double *data, int32_t length,
                             const uint8_t *text, int32_t text_length) {
@@ -124,7 +227,8 @@ static int32_t present_mixed(int32_t abi, int32_t expected_abi, int stride,
     int kind = (int)record[0];
     if (kind != 0 && kind != 1 &&
         (!origin_enabled || kind != 2) &&
-        (!shape_enabled || (kind != 3 && kind != 4)))
+        (!shape_enabled || (kind != 3 && kind != 4)) &&
+        (!image_enabled || kind != 5))
       return GPUI_UNSUPPORTED;
     if (origin_enabled && kind != 2 &&
         (record[23] != 0 || record[24] != 0))
@@ -132,7 +236,7 @@ static int32_t present_mixed(int32_t abi, int32_t expected_abi, int stride,
     if (!valid_common_item(q))
       return GPUI_INVALID;
     if (shape_enabled) {
-      if (kind == 0 || kind == 1 || kind == 2) {
+      if (kind == 0 || kind == 1 || kind == 2 || kind == 5) {
         if (record[25] != 0 || record[26] != 0)
           return GPUI_INVALID;
       } else if (kind == 3) {
@@ -148,7 +252,31 @@ static int32_t present_mixed(int32_t abi, int32_t expected_abi, int stride,
           return GPUI_INVALID;
       }
     }
-    if (kind == 0 || kind == 3 || kind == 4) {
+    if (image_enabled) {
+      if (kind != 5) {
+        for (int k = 27; k <= 33; ++k)
+          if (record[k] != 0)
+            return GPUI_INVALID;
+      } else {
+        if (record[27] < 0 || record[27] > 4294967295.0 ||
+            floor(record[27]) != record[27] ||
+            record[28] < 0 || record[28] > 4294967295.0 ||
+            floor(record[28]) != record[28] ||
+            record[29] < 0 || record[29] >= 256.0 ||
+            floor(record[29]) != record[29] ||
+            record[30] < 0 || record[30] > 1 ||
+            record[31] < 0 || record[31] > 1 ||
+            record[32] < 0 || record[32] > 1 ||
+            record[33] < 0 || record[33] > 1 ||
+            record[30] > record[32] || record[31] > record[33])
+          return GPUI_INVALID;
+        uint64_t rid = ((uint64_t)(uint32_t)record[28] << 32) |
+                       (uint64_t)(uint32_t)record[27];
+        if (!find_host_image(h, rid, (int32_t)record[29]))
+          return GPUI_INVALID;
+      }
+    }
+    if (kind == 0 || kind == 3 || kind == 4 || kind == 5) {
       if (record[20] != 0 || record[21] != 0 || record[22] != 0)
         return GPUI_INVALID;
     } else {
@@ -230,6 +358,13 @@ static int32_t present_mixed(int32_t abi, int32_t expected_abi, int stride,
     s = GPUI_DEVICE_LOST;
     goto preflight_failure;
   }
+  for (int i = 0; i < GPUI_MAX_HOST_IMAGES; ++i) {
+    if (!h->images[i].used && h->images[i].texture) {
+      GLuint tex = (GLuint)h->images[i].texture;
+      glDeleteTextures(1, &tex);
+      h->images[i].texture = 0;
+    }
+  }
   glActiveTexture(GL_TEXTURE0);
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
   for (int i = 0; i < staged; ++i) {
@@ -252,6 +387,44 @@ static int32_t present_mixed(int32_t abi, int32_t expected_abi, int stride,
     if (!item->texture || error != GL_NO_ERROR) {
       s = error == GL_OUT_OF_MEMORY ? GPUI_RESOURCE : GPUI_DEVICE_LOST;
       goto texture_failure;
+    }
+  }
+  if (image_enabled) {
+    for (int i = 5; i < length; i += stride) {
+      const double *record = data + i;
+      if ((int)record[0] != 5)
+        continue;
+      uint64_t rid = ((uint64_t)(uint32_t)record[28] << 32) |
+                     (uint64_t)(uint32_t)record[27];
+      struct gpui_host_image *img = find_host_image(h, rid, (int32_t)record[29]);
+      if (!img || !img->rgba) {
+        s = GPUI_INVALID;
+        goto texture_failure;
+      }
+      if (img->width > maximum_texture || img->height > maximum_texture) {
+        s = GPUI_RESOURCE;
+        goto texture_failure;
+      }
+      if (!img->texture || img->dirty) {
+        GLuint tex = (GLuint)img->texture;
+        if (!tex) {
+          glGenTextures(1, &tex);
+          img->texture = (uint32_t)tex;
+        }
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, img->width, img->height,
+                     0, GL_RGBA, GL_UNSIGNED_BYTE, img->rgba);
+        GLenum error = glGetError();
+        if (!img->texture || error != GL_NO_ERROR) {
+          s = error == GL_OUT_OF_MEMORY ? GPUI_RESOURCE : GPUI_DEVICE_LOST;
+          goto texture_failure;
+        }
+        img->dirty = 0;
+      }
     }
   }
 
@@ -277,7 +450,7 @@ static int32_t present_mixed(int32_t abi, int32_t expected_abi, int stride,
       continue;
     double left = q[0], top = q[1], right = q[0] + q[2], bottom = q[1] + q[3];
     GLfloat uvs[8];
-    GLint color_uniform;
+    GLint color_uniform = -1;
     if (item) {
       const struct gpui_linux_text_mask *mask = &item->mask;
       double offset_x = kind == 1 ? q[0] : 0;
@@ -313,6 +486,26 @@ static int32_t present_mixed(int32_t abi, int32_t expected_abi, int stride,
       glEnableVertexAttribArray(1);
       glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 0, uvs);
       color_uniform = h->rounded_color_uniform;
+    } else if (kind == 5) {
+      if (q[2] <= 0 || q[3] <= 0)
+        continue;
+      uint64_t rid = ((uint64_t)(uint32_t)record[28] << 32) |
+                     (uint64_t)(uint32_t)record[27];
+      struct gpui_host_image *img = find_host_image(h, rid, (int32_t)record[29]);
+      if (!img || !img->texture)
+        continue;
+      GLfloat mapped[8] = {
+          (GLfloat)record[30], (GLfloat)record[31],
+          (GLfloat)record[32], (GLfloat)record[31],
+          (GLfloat)record[30], (GLfloat)record[33],
+          (GLfloat)record[32], (GLfloat)record[33]};
+      memcpy(uvs, mapped, sizeof(uvs));
+      glUseProgram(h->image_program);
+      glUniform1i(h->image_sampler_uniform, 0);
+      glUniform1f(h->image_opacity_uniform, (GLfloat)q[14]);
+      glBindTexture(GL_TEXTURE_2D, (GLuint)img->texture);
+      glEnableVertexAttribArray(1);
+      glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 0, uvs);
     } else {
       glUseProgram(h->program);
       glDisableVertexAttribArray(1);
@@ -327,10 +520,12 @@ static int32_t present_mixed(int32_t abi, int32_t expected_abi, int stride,
       vertices[j * 2] = (GLfloat)(2 * tx / h->width - 1);
       vertices[j * 2 + 1] = (GLfloat)(1 - 2 * ty / h->height);
     }
-    float alpha = (float)(q[7] / 255.0 * q[14]);
-    glUniform4f(color_uniform, (float)(q[4] / 255.0) * alpha,
-                (float)(q[5] / 255.0) * alpha, (float)(q[6] / 255.0) * alpha,
-                alpha);
+    if (kind != 5) {
+      float alpha = (float)(q[7] / 255.0 * q[14]);
+      glUniform4f(color_uniform, (float)(q[4] / 255.0) * alpha,
+                  (float)(q[5] / 255.0) * alpha, (float)(q[6] / 255.0) * alpha,
+                  alpha);
+    }
     glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, vertices);
     glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
   }
@@ -411,19 +606,25 @@ preflight_failure:
 int32_t GPUI_RENDER_EXPORT(present_v2)(int32_t abi, int32_t token, int32_t window,
                         const double *data, int32_t length,
                         const uint8_t *text, int32_t text_length) {
-  return present_mixed(abi, GPUI_MIXED_FRAME_ABI, GPUI_MIXED_STRIDE, 0, 0,
+  return present_mixed(abi, GPUI_MIXED_FRAME_ABI, GPUI_MIXED_STRIDE, 0, 0, 0,
       token, window, data, length, text, text_length);
 }
 int32_t GPUI_RENDER_EXPORT(present_v3)(int32_t abi, int32_t token, int32_t window,
                         const double *data, int32_t length,
                         const uint8_t *text, int32_t text_length) {
-  return present_mixed(abi, GPUI_ORIGIN_FRAME_ABI, GPUI_ORIGIN_STRIDE, 1, 0,
+  return present_mixed(abi, GPUI_ORIGIN_FRAME_ABI, GPUI_ORIGIN_STRIDE, 1, 0, 0,
       token, window, data, length, text, text_length);
 }
 int32_t GPUI_RENDER_EXPORT(present_v4)(int32_t abi, int32_t token, int32_t window,
                         const double *data, int32_t length,
                         const uint8_t *text, int32_t text_length) {
-  return present_mixed(abi, GPUI_SHAPE_FRAME_ABI, GPUI_SHAPE_STRIDE, 1, 1,
+  return present_mixed(abi, GPUI_SHAPE_FRAME_ABI, GPUI_SHAPE_STRIDE, 1, 1, 0,
+      token, window, data, length, text, text_length);
+}
+int32_t GPUI_RENDER_EXPORT(present_v5)(int32_t abi, int32_t token, int32_t window,
+                        const double *data, int32_t length,
+                        const uint8_t *text, int32_t text_length) {
+  return present_mixed(abi, GPUI_IMAGE_FRAME_ABI, GPUI_IMAGE_STRIDE, 1, 1, 1,
       token, window, data, length, text, text_length);
 }
 

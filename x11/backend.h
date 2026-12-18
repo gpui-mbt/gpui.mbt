@@ -66,6 +66,17 @@ int32_t gpui_x11_present_v3(int32_t abi, int32_t host, int32_t window,
 int32_t gpui_x11_present_v4(int32_t abi, int32_t host, int32_t window,
                         const double *data, int32_t length,
                         const uint8_t *text, int32_t text_length);
+/* ABI5 keeps all 27 existing fields and appends resource_id(lo/hi),
+ * frame_index, and cropped UVs (u0, v0, u1, v1) for kind 5 (RGBA8 image). */
+int32_t gpui_x11_present_v5(int32_t abi, int32_t host, int32_t window,
+                        const double *data, int32_t length,
+                        const uint8_t *text, int32_t text_length);
+int32_t gpui_x11_upload_image_v1(int32_t host, int32_t resource_id_lo,
+                             int32_t resource_id_hi, int32_t frame_index,
+                             int32_t width, int32_t height,
+                             const uint8_t *rgba, int32_t length);
+int32_t gpui_x11_release_image_v1(int32_t host, int32_t resource_id_lo,
+                              int32_t resource_id_hi);
 /* Opt-in GPUI_NATIVE_E2E capture of the last completed native frame. */
 int32_t gpui_x11_test_frame_metrics_v1(int32_t host, int32_t window,
                                    double *output);
