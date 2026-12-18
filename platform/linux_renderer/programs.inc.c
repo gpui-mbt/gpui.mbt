@@ -68,5 +68,56 @@ static int create_programs(struct host *h) {
     h->mask_color_uniform = glGetUniformLocation(h->mask_program, "color");
     h->mask_sampler_uniform = glGetUniformLocation(h->mask_program, "mask");
   }
+  if (!h->rounded_program) {
+    GLuint v = shader(GL_VERTEX_SHADER,
+        "attribute vec2 pos; attribute vec2 local_pos; varying vec2 v_local; "
+        "void main(){gl_Position=vec4(pos,0.,1.);v_local=local_pos;}");
+    GLuint f = shader(GL_FRAGMENT_SHADER,
+        "#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
+        "precision highp float;\n"
+        "#else\n"
+        "precision mediump float;\n"
+        "#endif\n"
+        "uniform vec4 color; uniform vec2 size; uniform vec3 shape; "
+        "varying vec2 v_local; "
+        "float sd_rounded_box(vec2 p, vec2 b, float r) { "
+        "  vec2 q = abs(p) - b + vec2(r); "
+        "  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r; "
+        "} "
+        "void main() { "
+        "  vec2 half_size = size * 0.5; "
+        "  vec2 p = v_local - half_size; "
+        "  float r = shape.x; float bw = shape.y; float aa = max(shape.z, 0.0001); "
+        "  float outer = sd_rounded_box(p, half_size, r); "
+        "  float cov = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, outer); "
+        "  if (bw > 0.0 && half_size.x > bw && half_size.y > bw) { "
+        "    vec2 inner_half = half_size - vec2(bw); "
+        "    float inner_r = max(r - bw, 0.0); "
+        "    float inner = sd_rounded_box(p, inner_half, inner_r); "
+        "    float inner_cov = 1.0 - smoothstep(-aa * 0.5, aa * 0.5, inner); "
+        "    cov = max(cov - inner_cov, 0.0); "
+        "  } "
+        "  gl_FragColor = color * cov; "
+        "}");
+    if (!v || !f) {
+      if (v) glDeleteShader(v);
+      if (f) glDeleteShader(f);
+      return GPUI_DEVICE_LOST;
+    }
+    h->rounded_program = glCreateProgram();
+    glAttachShader(h->rounded_program, v);
+    glAttachShader(h->rounded_program, f);
+    glBindAttribLocation(h->rounded_program, 0, "pos");
+    glBindAttribLocation(h->rounded_program, 1, "local_pos");
+    glLinkProgram(h->rounded_program);
+    glDeleteShader(v);
+    glDeleteShader(f);
+    GLint ok;
+    glGetProgramiv(h->rounded_program, GL_LINK_STATUS, &ok);
+    if (!ok) return GPUI_DEVICE_LOST;
+    h->rounded_color_uniform = glGetUniformLocation(h->rounded_program, "color");
+    h->rounded_size_uniform = glGetUniformLocation(h->rounded_program, "size");
+    h->rounded_shape_uniform = glGetUniformLocation(h->rounded_program, "shape");
+  }
   return GPUI_OK;
 }
