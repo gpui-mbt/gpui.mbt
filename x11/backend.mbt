@@ -1171,8 +1171,16 @@ fn mixed_frame_data(
                   draw,
                   ru0,
                   rv0,
-                  if ru1 < ru0 { ru0 } else { ru1 },
-                  if rv1 < rv0 { rv0 } else { rv1 },
+                  if ru1 < ru0 {
+                    ru0
+                  } else {
+                    ru1
+                  },
+                  if rv1 < rv0 {
+                    rv0
+                  } else {
+                    rv1
+                  },
                 )
               } else {
                 (
@@ -1202,18 +1210,8 @@ fn mixed_frame_data(
           )
         }
         write_record_common(
-          data,
-          offset,
-          viewport,
-          chains,
-          draw_rect,
-          255.0,
-          255.0,
-          255.0,
-          255.0,
-          transform,
-          opacity,
-          clip_chain_id,
+          data, offset, viewport, chains, draw_rect, 255.0, 255.0, 255.0, 255.0,
+          transform, opacity, clip_chain_id,
         )
         data[offset + 27] = (resource_id & 0xFFFFFFFFUL).to_double()
         data[offset + 28] = ((resource_id >> 32) & 0xFFFFFFFFUL).to_double()

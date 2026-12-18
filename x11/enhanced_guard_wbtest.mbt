@@ -311,13 +311,9 @@ test "image items serialize to ABI v5 with cropped UVs while legacy ABI rejects"
     0.75,
     None,
   ).unwrap()
-  let snapshot = @scene.SceneSnapshot::new(
-    viewport,
-    1.5,
-    [resource],
-    [],
-    [image],
-  ).unwrap()
+  let snapshot = @scene.SceneSnapshot::new(viewport, 1.5, [resource], [], [
+    image,
+  ]).unwrap()
   match frame_data(snapshot) {
     Ok(_) => fail("image paint reached legacy quad serialization")
     Err(error) => {
