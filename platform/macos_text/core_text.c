@@ -151,7 +151,7 @@ static CFStringRef create_cf_string(const uint8_t *bytes, int32_t length) {
 }
 
 static CTFontRef create_font(const uint8_t *family, int32_t family_length,
-                             double font_size_px) {
+                             double font_size_px, int32_t weight) {
   CFStringRef family_name = create_cf_string(family, family_length);
   if (!family_name)
     return NULL;
@@ -161,6 +161,45 @@ static CTFontRef create_font(const uint8_t *family, int32_t family_length,
                                          (CGFloat)font_size_px, NULL);
   } else {
     font = CTFontCreateWithName(family_name, (CGFloat)font_size_px, NULL);
+  }
+  if (font && weight && weight != 400) {
+    // Resolve the requested family with CoreText's normalized CSS-like weight.
+    // Use the resolved family rather than locking the descriptor to a specific
+    // PostScript face; if unavailable, retain that font's platform fallback.
+    CFStringRef resolved = CTFontCopyFamilyName(font);
+    double normalized = weight <= 400 ? (weight - 400) / 400.0 : (weight - 400) / 700.0;
+    CFNumberRef value = CFNumberCreate(NULL, kCFNumberDoubleType, &normalized);
+    if (resolved && value) {
+      const void *weight_keys[] = {kCTFontWeightTrait};
+      const void *weight_values[] = {value};
+      CFDictionaryRef traits = CFDictionaryCreate(NULL, weight_keys, weight_values, 1,
+          &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+      if (traits) {
+        const void *keys[] = {kCTFontFamilyNameAttribute, kCTFontTraitsAttribute};
+        const void *values[] = {resolved, traits};
+        CFDictionaryRef attrs = CFDictionaryCreate(NULL, keys, values, 2,
+            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        CTFontDescriptorRef descriptor = attrs ? CTFontDescriptorCreateWithAttributes(attrs) : NULL;
+        CTFontRef weighted = descriptor ? CTFontCreateWithFontDescriptor(descriptor, font_size_px, NULL) : NULL;
+        if (weighted) {
+          CFStringRef actual_family=CTFontCopyFamilyName(weighted);
+          if (actual_family && CFStringCompare(actual_family,resolved,kCFCompareCaseInsensitive) == kCFCompareEqualTo) {
+            CFRelease(font); font=weighted; weighted=NULL;
+          }
+          if (actual_family) CFRelease(actual_family);
+          if (weighted) CFRelease(weighted);
+        }
+        if (descriptor) CFRelease(descriptor);
+        if (attrs) CFRelease(attrs);
+        CFRelease(traits);
+      }
+    }
+    if (value) CFRelease(value);
+    if (resolved) CFRelease(resolved);
+    if (weight >= 650 && !(CTFontGetSymbolicTraits(font) & kCTFontTraitBold)) {
+      CTFontRef bold = CTFontCreateCopyWithSymbolicTraits(font, font_size_px, NULL, kCTFontTraitBold, kCTFontTraitBold);
+      if (bold) { CFRelease(font); font=bold; }
+    }
   }
   CFRelease(family_name);
   return font;
@@ -222,7 +261,7 @@ static void release_layout(TextLayout *layout) {
 static int create_layout(const uint8_t *text, int32_t text_length,
                          const uint8_t *font_family,
                          int32_t font_family_length, double font_size_px,
-                         TextLayout *layout_out) {
+                         int32_t weight, TextLayout *layout_out) {
   memset(layout_out, 0, sizeof(*layout_out));
   if (!isfinite(font_size_px) || font_size_px <= 0.0 ||
       font_size_px > GPUI_MACOS_TEXT_MAX_FONT_SIZE)
@@ -238,7 +277,7 @@ static int create_layout(const uint8_t *text, int32_t text_length,
     return status;
   layout_out->boundary_count = boundary_count;
   layout_out->string = create_cf_string(text, text_length);
-  layout_out->font = create_font(font_family, font_family_length, font_size_px);
+  layout_out->font = create_font(font_family, font_family_length, font_size_px, weight);
   if (!layout_out->string || !layout_out->font) {
     release_layout(layout_out);
     return GPUI_TEXT_BAD_FONT;
@@ -333,7 +372,7 @@ int32_t gpui_macos_text_measure_v1(int32_t abi, const uint8_t *text,
     return GPUI_TEXT_INVALID_RESULT;
   TextLayout layout = {0};
   const int status = create_layout(text, text_length, font_family,
-                                   font_family_length, font_size_px, &layout);
+                                   font_family_length, font_size_px, 0, &layout);
   if (status)
     return status;
   const int64_t required_capacity =
@@ -395,21 +434,20 @@ int32_t gpui_macos_text_measure_v1(int32_t abi, const uint8_t *text,
   return GPUI_TEXT_OK;
 }
 
-int32_t gpui_macos_text_raster_v1(const uint8_t *text, int32_t text_length,
-                                  double font_size_px, double scale,
-                                  GpuiMacosTextMask *output) {
+static int32_t raster(const uint8_t *text, int32_t text_length,
+                      const uint8_t *family, int32_t family_length, int32_t weight,
+                      double font_size_px, double scale, GpuiMacosTextMask *output) {
   if (!output)
     return GPUI_TEXT_INVALID_RESULT;
   memset(output, 0, sizeof(*output));
   if (!isfinite(scale) || scale <= 0.0 || scale > 8.0)
     return GPUI_TEXT_INVALID_RESULT;
-  const uint8_t system_sans[] = "sans";
   TextLayout layout = {0};
-  int status = create_layout(text, text_length, system_sans, 4,
-                             font_size_px, &layout);
+  int status = create_layout(text, text_length, family, family_length,
+                             font_size_px, weight, &layout);
   if (status)
     return status;
-  if (font_size_px > GPUI_MACOS_TEXT_MAX_SCENE_SIZE) {
+  if (!weight && font_size_px > GPUI_MACOS_TEXT_MAX_SCENE_SIZE) {
     release_layout(&layout);
     return GPUI_TEXT_RESOURCE_LIMIT;
   }
@@ -479,6 +517,21 @@ int32_t gpui_macos_text_raster_v1(const uint8_t *text, int32_t text_length,
   return GPUI_TEXT_OK;
 }
 
+int32_t gpui_macos_text_raster_v1(const uint8_t *text, int32_t text_length,
+    double font_size_px, double scale, GpuiMacosTextMask *output) {
+  return raster(text,text_length,(const uint8_t *)"sans",4,0,font_size_px,scale,output);
+}
+
+int32_t gpui_macos_text_raster_styled_v1(const uint8_t *text, int32_t text_length,
+    const uint8_t *family, int32_t family_length, int32_t weight, double font_size_px,
+    double scale, GpuiMacosTextMask *output) {
+  if (weight < 1 || weight > 1000) {
+    if (output) memset(output,0,sizeof(*output));
+    return GPUI_TEXT_BAD_FONT;
+  }
+  return raster(text,text_length,family,family_length,weight,font_size_px,scale,output);
+}
+
 void gpui_macos_text_raster_free(GpuiMacosTextMask *mask) {
   if (!mask)
     return;
@@ -522,6 +575,13 @@ int32_t gpui_macos_text_raster_v1(const uint8_t *text, int32_t text_length,
   if (output)
     memset(output, 0, sizeof(*output));
   return GPUI_TEXT_UNSUPPORTED_PLATFORM;
+}
+
+int32_t gpui_macos_text_raster_styled_v1(const uint8_t *text, int32_t text_length,
+    const uint8_t *family, int32_t family_length, int32_t weight, double font_size_px,
+    double scale, GpuiMacosTextMask *output) {
+  (void)family; (void)family_length; (void)weight;
+  return gpui_macos_text_raster_v1(text,text_length,font_size_px,scale,output);
 }
 
 void gpui_macos_text_raster_free(GpuiMacosTextMask *mask) {

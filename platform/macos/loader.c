@@ -195,6 +195,37 @@ int32_t gpui_macos_test_post_composition(int64_t window, int32_t kind,
       dlsym(library, "gpui_macos_test_post_composition_v1");
   return post ? post(window, kind, cursor, text, text_length) : 9;
 }
+int32_t gpui_macos_present_scene(int64_t host, int64_t window, int32_t abi, int32_t capture, const uint8_t *bytes, int32_t length) {
+  int status = load();
+  if (status) return status;
+  int32_t (*entry)(int64_t host, int64_t window, int32_t abi, int32_t capture, const uint8_t *bytes, int32_t length) = dlsym(library, "gpui_macos_present_scene_v1");
+  return entry ? entry(host, window, abi, capture, bytes, length) : 9;
+}
+int32_t gpui_macos_upload_image(int64_t host, int64_t resource, int32_t index, int32_t width, int32_t height, const uint8_t *bytes, int32_t length) {
+  int status = load();
+  if (status) return status;
+  int32_t (*entry)(int64_t host, int64_t resource, int32_t index, int32_t width, int32_t height, const uint8_t *bytes, int32_t length) = dlsym(library, "gpui_macos_upload_image_v1");
+  return entry ? entry(host, resource, index, width, height, bytes, length) : 9;
+}
+int32_t gpui_macos_release_image(int64_t host, int64_t resource) {
+  int status = load();
+  if (status) return status;
+  int32_t (*entry)(int64_t host, int64_t resource) = dlsym(library, "gpui_macos_release_image_v1");
+  return entry ? entry(host, resource) : 9;
+}
+int32_t gpui_macos_capture_metrics(int64_t host, int64_t window, int32_t *output) {
+  int status = load();
+  if (status) return status;
+  int32_t (*entry)(int64_t host, int64_t window, int32_t *output) = dlsym(library, "gpui_macos_capture_metrics_v1");
+  return entry ? entry(host, window, output) : 9;
+}
+int32_t gpui_macos_capture_copy(int64_t host, int64_t window, uint8_t *output, int32_t capacity) {
+  int status = load();
+  if (status) return status;
+  int32_t (*entry)(int64_t host, int64_t window, uint8_t *output, int32_t capacity) = dlsym(library, "gpui_macos_capture_copy_v1");
+  return entry ? entry(host, window, output, capacity) : 9;
+}
+
 #else
 int32_t gpui_call(int32_t op, int64_t token, double x, double y, const uint8_t *bytes, int32_t length) {
   (void)op; (void)token; (void)x; (void)y; (void)bytes; (void)length; return 9;
@@ -279,4 +310,19 @@ int32_t gpui_macos_text_next(int64_t window, int64_t epoch, int32_t timeout_ms,
   return 9;
 }
 int32_t gpui_macos_text_available(void) { return 0; }
+int32_t gpui_macos_present_scene(int64_t host, int64_t window, int32_t abi, int32_t capture, const uint8_t *bytes, int32_t length) {
+  (void)host; (void)window; (void)abi; (void)capture; (void)bytes; (void)length; return 9;
+}
+int32_t gpui_macos_upload_image(int64_t host, int64_t resource, int32_t index, int32_t width, int32_t height, const uint8_t *bytes, int32_t length) {
+  (void)host; (void)resource; (void)index; (void)width; (void)height; (void)bytes; (void)length; return 9;
+}
+int32_t gpui_macos_release_image(int64_t host, int64_t resource) {
+  (void)host; (void)resource; return 9;
+}
+int32_t gpui_macos_capture_metrics(int64_t host, int64_t window, int32_t *output) {
+  (void)host; (void)window; (void)output; return 9;
+}
+int32_t gpui_macos_capture_copy(int64_t host, int64_t window, uint8_t *output, int32_t capacity) {
+  (void)host; (void)window; (void)output; (void)capacity; return 9;
+}
 #endif
