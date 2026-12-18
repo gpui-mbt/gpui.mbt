@@ -55,6 +55,7 @@ jobs:
           core-version: 1.0.0-rc1+3c0520448
       - name: Verify module
         run: |
+          moon update
           moon fmt --check
           moon check --target js --deny-warn
           moon test
