@@ -76,12 +76,22 @@ int32_t gpui_x11_present_v5(int32_t abi, int32_t host, int32_t window,
 int32_t gpui_x11_present_v6(int32_t abi, int32_t host, int32_t window,
                         const double *data, int32_t length,
                         const uint8_t *text, int32_t text_length);
+/* Present an ABI6 frame and unconditionally capture RGBA8 pixels for readback. */
+int32_t gpui_x11_present_capture_v6(int32_t abi, int32_t host, int32_t window,
+                                const double *data, int32_t length,
+                                const uint8_t *text, int32_t text_length);
 int32_t gpui_x11_upload_image_v1(int32_t host, int32_t resource_id_lo,
                              int32_t resource_id_hi, int32_t frame_index,
                              int32_t width, int32_t height,
                              const uint8_t *rgba, int32_t length);
 int32_t gpui_x11_release_image_v1(int32_t host, int32_t resource_id_lo,
                               int32_t resource_id_hi);
+/* Unconditional RGBA8 readback of the last frame captured via present_capture_v6
+ * (or GPUI_NATIVE_E2E). */
+int32_t gpui_x11_capture_frame_metrics_v1(int32_t host, int32_t window,
+                                          double *output);
+int32_t gpui_x11_capture_frame_copy_v1(int32_t host, int32_t window,
+                                       uint8_t *output, int32_t capacity);
 /* Opt-in GPUI_NATIVE_E2E capture of the last completed native frame. */
 int32_t gpui_x11_test_frame_metrics_v1(int32_t host, int32_t window,
                                    double *output);

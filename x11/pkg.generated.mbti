@@ -25,6 +25,7 @@ pub fn Host::dispatch(Self, Int32) -> Result[Array[@platform.Event], @diagnostic
 pub fn Host::frame_metrics(Self, @platform.WindowId) -> Result[(Int32, Int32, Double), @diagnostics.FrameworkError]
 pub fn Host::next_event(Self, timeout_ms? : Int32) -> Result[@platform.Event?, @diagnostics.FrameworkError]
 pub fn Host::present(Self, @platform.WindowId, @scene.SceneSnapshot) -> Result[Unit, @diagnostics.FrameworkError]
+pub fn Host::present_and_capture(Self, @platform.WindowId, @scene.SceneSnapshot) -> Result[(Int32, Int32, FixedArray[Byte]), @diagnostics.FrameworkError]
 pub fn Host::read_clipboard(Self) -> Result[String, @diagnostics.FrameworkError]
 pub fn Host::recover_renderer(Self, @platform.WindowId) -> Result[Unit, @diagnostics.FrameworkError]
 pub fn Host::release_image(Self, UInt64) -> Result[Unit, @diagnostics.FrameworkError]
