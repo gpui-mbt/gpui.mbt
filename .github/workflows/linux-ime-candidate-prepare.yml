@@ -69,13 +69,18 @@ jobs:
           mkdir -m 0700 "$RUNNER_TEMP/ime-candidate-output"
           python3 infra/linux-desktop/wayland-ime/prepare_hosted_candidate.py \
             --source "$owned/source" --out "$RUNNER_TEMP/ime-candidate-output" --hosted-v2
+          python3 - "$RUNNER_TEMP/ime-candidate-output" <<'PY'
+          import pathlib, stat, sys
+          p=pathlib.Path(sys.argv[1])
+          required={'linux_text_field.elf','prepare-receipt.json','execution-inventory.json'}
+          found=set(x.name for x in p.iterdir())
+          if found!=required or not all(stat.S_ISREG(x.lstat().st_mode) and 0<x.stat().st_size<16_000_000 for x in p.iterdir()):
+              raise SystemExit('artifact staging must contain exactly the three bounded prepare outputs')
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: success()
         with:
           name: linux-ime-prepare-${{ github.event.pull_request.head.sha }}
-          path: |
-            ${{ runner.temp }}/ime-candidate-output/linux_text_field.elf
-            ${{ runner.temp }}/ime-candidate-output/prepare-receipt.json
-            ${{ runner.temp }}/ime-candidate-output/execution-inventory.json
+          path: ${{ runner.temp }}/ime-candidate-output
           retention-days: 7
           if-no-files-found: error
