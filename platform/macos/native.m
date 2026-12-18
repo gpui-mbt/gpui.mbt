@@ -4,6 +4,7 @@
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphics.h>
 #include <math.h>
+#include <stddef.h>
 #include "abi.h"
 #include "../macos_text/macos_text.h"
 
@@ -39,6 +40,27 @@ static id<MTLDevice> device;
 static id<MTLCommandQueue> queue;
 static id<MTLRenderPipelineState> pipeline;
 static id<MTLTexture> white_mask_texture;
+
+@interface GPImageFrame : NSObject
+@property NSData *pixels;
+@property NSUInteger width, height;
+@property id<MTLTexture> texture;
+@end
+@implementation GPImageFrame
+@end
+
+static NSMutableDictionary<NSNumber *, NSMutableDictionary<NSNumber *, GPImageFrame *> *> *image_frames;
+static NSUInteger image_bytes, image_count;
+static NSData *captured_bgra;
+static NSUInteger captured_width, captured_height, captured_stride;
+static int64_t captured_window;
+static const NSUInteger max_frame_bytes = 64 * 1024 * 1024;
+
+static void clear_capture(void) {
+  captured_bgra = nil;
+  captured_window = 0;
+  captured_width = captured_height = captured_stride = 0;
+}
 static int64_t next_token, result_token, host_epoch, next_text_epoch;
 static NSData *text_result;
 static int state; // 0 uninitialized/stopped, 1 running, 2 quiescing
@@ -504,6 +526,7 @@ static void destroy(GPWindow *w) {
   w.text_armed = NO;
   w.text_epoch = 0;
   w.text_armed_sequence = 0;
+  if (captured_window == w.token) clear_capture();
   w.window.delegate = nil;
   ((GPView *)w.window.contentView).owner = nil;
   w.window.contentView.layer = nil;
@@ -518,7 +541,36 @@ static int setup_gpu(void) {
   device = MTLCreateSystemDefaultDevice();
   if (!device) return 16;
   queue = [device newCommandQueue];
-  NSString *source = @"#include <metal_stdlib>\nusing namespace metal;\nstruct V { float4 p; float4 c; float2 uv; uint textured; uint padding; };\nstruct O { float4 p [[position]]; float4 c; float2 uv; uint textured [[flat]]; };\nvertex O vmain(const device V *v [[buffer(0)]], uint i [[vertex_id]]) { O o; o.p=v[i].p; o.c=v[i].c; o.uv=v[i].uv; o.textured=v[i].textured; return o; }\nfragment float4 fmain(O o [[stage_in]], texture2d<float> mask [[texture(0)]]) { constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear); float coverage=o.textured ? mask.sample(s,o.uv).r : 1.0; return float4(o.c.rgb,o.c.a*coverage); }";
+  NSString *source =
+    @"#include <metal_stdlib>\n"
+     "using namespace metal;\n"
+     "struct V { float4 p,c; float2 uv; uint mode,pad; float4 shape; };\n"
+     "struct O { float4 p [[position]]; float4 c; float2 uv; uint mode [[flat]]; float4 shape [[flat]]; };\n"
+     "vertex O vmain(const device V *v [[buffer(0)]], uint i [[vertex_id]]) { "
+       "return {v[i].p,v[i].c,v[i].uv,v[i].mode,v[i].shape}; }\n"
+     "float sdf(float2 p,float2 half_size,float r) { "
+       "float2 q=abs(p)-half_size+r; return length(max(q,0.0))+min(max(q.x,q.y),0.0)-r; }\n"
+     "float coverage(float d) { float aa=max(fwidth(d),0.0001); return 1.0-smoothstep(-0.5*aa,0.5*aa,d); }\n"
+     "float4 weighted(float4 c) { return float4(c.rgb*c.a,c.a); }\n"
+     "float4 sample_straight_image(texture2d<float> t,float2 uv) { "
+       "int2 hi=int2(t.get_width(),t.get_height())-1; "
+       "float2 p=uv*float2(hi+1)-.5; int2 a=int2(floor(p)); float2 f=fract(p); "
+       "float4 u=mix(weighted(t.read(uint2(clamp(a,int2(0),hi)))),"
+           "weighted(t.read(uint2(clamp(a+int2(1,0),int2(0),hi)))),f.x); "
+       "float4 v=mix(weighted(t.read(uint2(clamp(a+int2(0,1),int2(0),hi)))),"
+           "weighted(t.read(uint2(clamp(a+1,int2(0),hi)))),f.x); "
+       "float4 c=mix(u,v,f.y); if(c.a>0.) c.rgb/=c.a; return c; }\n"
+     "fragment float4 fmain(O o [[stage_in]], texture2d<float> image [[texture(0)]]) { "
+       "constexpr sampler s(coord::normalized,address::clamp_to_edge,filter::linear); "
+       "if(o.mode==4u) { float4 rgba=sample_straight_image(image,o.uv); return float4(rgba.rgb,rgba.a*o.c.a); } "
+       "if(o.mode==1u) return float4(o.c.rgb,o.c.a*image.sample(s,o.uv).r); "
+       "if(o.mode==2u || o.mode==3u) { "
+         "float2 h=o.shape.xy*.5, p=(o.uv-.5)*o.shape.xy; "
+         "float r=min(o.shape.z,min(h.x,h.y)), b=o.shape.w; "
+         "float outer=coverage(sdf(p,h,r)), inner=0.; "
+         "if(o.mode==3u && b<min(h.x,h.y)) inner=coverage(sdf(p,h-b,max(r-b,0.))); "
+         "return float4(o.c.rgb,o.c.a*max(outer-inner,0.)); } "
+       "return o.c; }";
   NSError *error = nil;
   id<MTLLibrary> library = [device newLibraryWithSource:source options:nil error:&error];
   if (!library || !queue) return 16;
@@ -547,6 +599,9 @@ static int recover_renderer(void) {
   /* Frames are submitted synchronously, so no command buffer retains a layer
    * or drawable when this operation begins. Replace the shared device graph,
    * then attach the new device to every live window before publishing success. */
+  clear_capture();
+  for (NSDictionary<NSNumber *, GPImageFrame *> *frames in image_frames.allValues)
+    for (GPImageFrame *frame in frames.allValues) frame.texture = nil;
   pipeline = nil;
   queue = nil;
   device = nil;
@@ -565,8 +620,8 @@ static int recover_renderer(void) {
   }
   return 0;
 }
-typedef struct { float position[4], color[4], uv[2]; uint32_t textured, padding; } Vertex;
-_Static_assert(sizeof(Vertex) == 48, "Metal vertex layout must be 48 bytes");
+typedef struct { float position[4], color[4], uv[2]; uint32_t mode, padding; float shape[4]; } Vertex;
+_Static_assert(sizeof(Vertex) == 64 && offsetof(Vertex, shape) == 48, "Metal vertex layout");
 typedef struct { Vertex v[6]; MTLScissorRect clip; NSUInteger texture_index; } Draw;
 static double n(NSDictionary *d, NSString *key) { return [d[key] doubleValue]; }
 static CGRect rect(NSDictionary *d) { return CGRectMake(n(d,@"x"), n(d,@"y"), n(d,@"width"), n(d,@"height")); }
@@ -584,21 +639,27 @@ static int text_native_status(int status) {
   if (status == 14 || status == 8 || status == 10 || status == 2) return 9;
   return status ? 16 : 0;
 }
-static id<MTLTexture> text_mask_texture(NSString *text, double font_size, double scale,
+static id<MTLTexture> text_mask_texture(NSString *text, NSString *family, int weight, double font_size, double scale,
                                         CGRect bounds, NSPoint origin, CGRect *draw_bounds,
                                         float uv[4], BOOL *empty, int *error) {
   NSData *utf8 = nil;
   *empty = NO;
   *error = 0;
   if (![text isKindOfClass:NSString.class] || text.length > 4096 ||
-      !isfinite(font_size) || font_size <= 0 || font_size > 32 ||
+      !isfinite(font_size) || font_size <= 0 || font_size > (family ? 512 : 32) ||
       !isfinite(scale) || scale < 1 || scale > 8) {
     *error = 5; return nil;
   }
   utf8 = [text dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:NO];
   if (!utf8 || utf8.length > 4096) { *error = 5; return nil; }
   GpuiMacosTextMask mask = {0};
-  int native_status = gpui_macos_text_raster_v1(utf8.bytes, (int32_t)utf8.length, font_size, scale, &mask);
+  NSData *font = family ? [family dataUsingEncoding:NSUTF8StringEncoding allowLossyConversion:NO] : nil;
+  if (family && (!font || font.length == 0 || font.length > 256 ||
+      memchr(font.bytes, 0, font.length))) { *error = 5; return nil; }
+  int native_status = family
+      ? gpui_macos_text_raster_styled_v1(utf8.bytes, (int32_t)utf8.length,
+          font.bytes, (int32_t)font.length, weight, font_size, scale, &mask)
+      : gpui_macos_text_raster_v1(utf8.bytes, (int32_t)utf8.length, font_size, scale, &mask);
   if (native_status) { *error = text_native_status(native_status); gpui_macos_text_raster_free(&mask); return nil; }
   if (!mask.width || !mask.height || !mask.pixels) {
     *empty = YES; gpui_macos_text_raster_free(&mask); return nil;
@@ -639,17 +700,80 @@ static id<MTLTexture> text_mask_texture(NSString *text, double font_size, double
   gpui_macos_text_raster_free(&mask);
   return texture;
 }
-static int present(GPWindow *w, const uint8_t *bytes, int32_t len) {
+static BOOL valid_rect(NSDictionary *value) {
+  return valid_json_numeric_fields(value, @[@"x", @"y", @"width", @"height"]) &&
+    fabs(n(value,@"x")) <= 1e9 && fabs(n(value,@"y")) <= 1e9 &&
+    n(value,@"width") >= 0 && n(value,@"width") <= 1e9 &&
+    n(value,@"height") >= 0 && n(value,@"height") <= 1e9;
+}
+static BOOL exact_int(id value, int minimum, int maximum) {
+  return valid_json_number(value) && [value doubleValue] >= minimum &&
+    [value doubleValue] <= maximum && trunc([value doubleValue]) == [value doubleValue];
+}
+static NSNumber *resource_key(id value) {
+  if (!valid_json_number(value)) return nil;
+  // Canonical resource IDs are serialized as unsigned decimal integers. Parse
+  // the exact NSNumber string so IDs above double's precision cannot alias.
+  NSString *text = [value stringValue];
+  const char *input = text.UTF8String;
+  if (!input || !*input) return nil;
+  uint64_t id_value = 0;
+  for (const unsigned char *p = (const unsigned char *)input; *p; ++p) {
+    if (*p < '0' || *p > '9' || id_value > (UINT64_MAX - (*p - '0')) / 10) return nil;
+    id_value = id_value * 10 + (*p - '0');
+  }
+  return @(id_value);
+}
+static id<MTLTexture> image_texture(GPImageFrame *frame) {
+  if (frame.texture) return frame.texture;
+  MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+      width:frame.width height:frame.height mipmapped:NO];
+  d.usage = MTLTextureUsageShaderRead;
+  d.storageMode = MTLStorageModeShared;
+  id<MTLTexture> texture = [device newTextureWithDescriptor:d];
+  if (texture) [texture replaceRegion:MTLRegionMake2D(0,0,frame.width,frame.height)
+      mipmapLevel:0 withBytes:frame.pixels.bytes bytesPerRow:4*frame.width];
+  return frame.texture = texture;
+}
+static int present(GPWindow *w, const uint8_t *bytes, int32_t len, int abi, BOOL capture) {
   if (!device || !queue || !pipeline) return 16;
   NSDictionary *scene = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:bytes length:len] options:0 error:nil];
-  if (![scene isKindOfClass:NSDictionary.class] || [scene[@"schema_version"] intValue] != 1) return 5;
-  if ([scene[@"resources"] count] != 0) return 9;
+  if (![scene isKindOfClass:NSDictionary.class] || !exact_int(scene[@"schema_version"],1,1) ||
+      !valid_rect(scene[@"viewport"]) || !valid_json_number(scene[@"scale"])) return 5;
+  NSArray *resources = scene[@"resources"], *clip_chains = scene[@"clip_chains"];
+  if (![resources isKindOfClass:NSArray.class] || ![clip_chains isKindOfClass:NSArray.class]) return 5;
+  if (resources.count && abi < 5) return 9;
+  if (resources.count > 65536 || clip_chains.count > 65536) return 13;
+  NSMutableDictionary<NSNumber *,NSDictionary *> *resource_metadata = [NSMutableDictionary new];
+  for (id value in resources) {
+    if (![value isKindOfClass:NSDictionary.class]) return 5;
+    NSDictionary *entry = value;
+    if (![entry[@"kind"] isEqual:@"image"]) return 9;
+    NSNumber *key = resource_key(entry[@"id"]);
+    if (!key || resource_metadata[key] || !exact_int(entry[@"frame_count"],1,256) ||
+        !exact_int(entry[@"pixel_width"],1,16384) || !exact_int(entry[@"pixel_height"],1,16384)) return 5;
+    resource_metadata[key]=entry;
+  }
+  NSMutableDictionary<NSNumber *,NSArray *> *clip_metadata = [NSMutableDictionary new];
+  NSUInteger rect_count = 0;
+  for (id value in clip_chains) {
+    if (![value isKindOfClass:NSDictionary.class]) return 5;
+    NSDictionary *chain=value;
+    if (!exact_int(chain[@"id"], INT32_MIN, INT32_MAX) || clip_metadata[chain[@"id"]] ||
+        ![chain[@"rects"] isKindOfClass:NSArray.class]) return 5;
+    NSArray *rects=chain[@"rects"];
+    if (rects.count > 65536 - rect_count) return 13;
+    rect_count+=rects.count;
+    for (id rectangle in rects) if (!valid_rect(rectangle)) return 5;
+    clip_metadata[chain[@"id"]]=rects;
+  }
   resize_surface(w);
   CGRect viewport = rect(scene[@"viewport"]);
   if (viewport.origin.x != 0 || viewport.origin.y != 0 || viewport.size.width <= 0 || viewport.size.height <= 0 ||
       viewport.size.width != w.window.contentView.bounds.size.width || viewport.size.height != w.window.contentView.bounds.size.height ||
       n(scene,@"scale") != w.scale) return 5;
   NSArray *items = scene[@"items"];
+  if (![items isKindOfClass:NSArray.class]) return 5;
   if (items.count > 65536) return 13;
   NSMutableData *data = [NSMutableData dataWithLength:sizeof(Draw) * items.count];
   if (!data) return 13;
@@ -663,36 +787,77 @@ static int present(GPWindow *w, const uint8_t *bytes, int32_t len) {
     if (![item isKindOfClass:NSDictionary.class]) return 5;
     NSString *kind = item[@"kind"];
     if (![kind isKindOfClass:NSString.class]) return 5;
-    BOOL is_text_run = [kind isEqual:@"text_run"];
+    BOOL styled = [kind isEqual:@"styled_text_run"];
+    BOOL is_text_run = styled || [kind isEqual:@"text_run"];
     BOOL is_text = is_text_run || [kind isEqual:@"text"];
-    if (!is_text && ![kind isEqual:@"quad"]) return 9;
-    NSDictionary *bounds_value = item[@"bounds"];
-    if (!valid_json_numeric_fields(bounds_value, @[@"x", @"y", @"width", @"height"])) return 5;
+    BOOL is_paint = [kind isEqual:@"paint"], is_image = [kind isEqual:@"image"];
+    if ((!is_text && !is_paint && !is_image && ![kind isEqual:@"quad"]) ||
+        (is_paint && abi < 4) || (is_image && abi < 5) || (styled && abi < 6)) return 9;
+    NSDictionary *shape = is_paint ? item[@"shape"] : nil;
+    NSDictionary *fill = is_paint ? item[@"fill"] : nil;
+    if (is_paint && (![shape isKindOfClass:NSDictionary.class] ||
+        ![fill isKindOfClass:NSDictionary.class])) return 5;
+    NSDictionary *bounds_value = is_paint ? shape[@"bounds"] : item[@"bounds"];
+    if (!valid_rect(bounds_value)) return 5;
     CGRect item_bounds = rect(bounds_value), bounds = item_bounds, clip = viewport;
-    if (CGRectGetWidth(item_bounds) < 0 || CGRectGetHeight(item_bounds) < 0 ||
-        CGRectGetWidth(item_bounds) > 1e9 || CGRectGetHeight(item_bounds) > 1e9 ||
-        fabs(CGRectGetMinX(item_bounds)) > 1e9 || fabs(CGRectGetMinY(item_bounds)) > 1e9) return 5;
-    NSDictionary *transform = item[@"transform"], *color = item[@"color"];
+    NSDictionary *transform = item[@"transform"], *color = is_paint ? fill[@"color"] : item[@"color"];
     if (!valid_json_numeric_fields(transform, @[@"a", @"b", @"c", @"d", @"tx", @"ty"]) ||
-        !valid_json_numeric_fields(color, @[@"red", @"green", @"blue", @"alpha"]) ||
+        (!is_image && !valid_json_numeric_fields(color, @[@"red", @"green", @"blue", @"alpha"])) ||
         !valid_json_number(item[@"opacity"])) return 5;
     float uv[4] = {0, 0, 1, 1};
     NSUInteger texture_index = 0;
+    uint32_t mode=0;
+    double radius=0, border=0;
+    if (is_paint) {
+      NSString *paint_kind=shape[@"kind"];
+      if ((![paint_kind isEqual:@"rounded_quad"] && ![paint_kind isEqual:@"rounded_border"]) ||
+          ![fill[@"kind"] isEqual:@"float_solid"]) return 9;
+      if (!valid_json_number(shape[@"radius"]) || n(shape,@"radius") < 0) return 5;
+      radius=n(shape,@"radius");
+      if ([paint_kind isEqual:@"rounded_border"]) {
+        if (!valid_json_number(shape[@"border_width"]) || (border=n(shape,@"border_width")) < 0) return 5;
+        if (border == 0) continue;
+        mode=3;
+      } else mode=2;
+    }
+    if (is_image) {
+      NSNumber *key=resource_key(item[@"resource_id"]);
+      NSDictionary *metadata=key ? resource_metadata[key] : nil;
+      if (!metadata || !exact_int(item[@"frame_index"],0,[metadata[@"frame_count"] intValue]-1) ||
+          !valid_rect(item[@"image_bounds"])) return 5;
+      GPImageFrame *frame=image_frames[key][item[@"frame_index"]];
+      if (!frame || frame.width != [metadata[@"pixel_width"] unsignedIntegerValue] ||
+          frame.height != [metadata[@"pixel_height"] unsignedIntegerValue]) return 5;
+      bounds=CGRectIntersection(item_bounds,rect(item[@"image_bounds"]));
+      if (CGRectIsEmpty(bounds) || CGRectIsNull(bounds)) continue;
+      double bw=CGRectGetWidth(item_bounds), bh=CGRectGetHeight(item_bounds);
+      uv[0]=(float)((CGRectGetMinX(bounds)-CGRectGetMinX(item_bounds))/bw);
+      uv[1]=(float)((CGRectGetMinY(bounds)-CGRectGetMinY(item_bounds))/bh);
+      uv[2]=(float)((CGRectGetMaxX(bounds)-CGRectGetMinX(item_bounds))/bw);
+      uv[3]=(float)((CGRectGetMaxY(bounds)-CGRectGetMinY(item_bounds))/bh);
+      id<MTLTexture> texture=image_texture(frame);
+      if (!texture) return 13;
+      [textures addObject:texture];
+      texture_index=textures.count-1; mode=4;
+    }
     if (is_text) {
       NSDictionary *origin_value = is_text_run ? item[@"text_origin"] : nil;
+      NSString *family = styled ? item[@"font_family"] : nil;
       if ((is_text_run && !valid_json_numeric_fields(origin_value, @[@"x", @"y"])) ||
-          ![item[@"text"] isKindOfClass:NSString.class] || !valid_json_number(item[@"font_size"])) return 5;
+          ![item[@"text"] isKindOfClass:NSString.class] || !valid_json_number(item[@"font_size"]) ||
+          (styled && (![family isKindOfClass:NSString.class] || !exact_int(item[@"font_weight"],1,1000)))) return 5;
       double origin_x = is_text_run ? n(origin_value, @"x") : CGRectGetMinX(item_bounds);
       double origin_y = is_text_run ? n(origin_value, @"y") : CGRectGetMinY(item_bounds);
       if (!isfinite(origin_x) || !isfinite(origin_y) || fabs(origin_x) > 1e9 || fabs(origin_y) > 1e9 ||
-          CGRectGetWidth(item_bounds) > 2048 || CGRectGetHeight(item_bounds) > 128) return 13;
+          CGRectGetWidth(item_bounds) > (styled ? 8192 : 2048) ||
+          CGRectGetHeight(item_bounds) > (styled ? 1024 : 128)) return 13;
       double font_size = n(item, @"font_size");
-      if (font_size <= 0 || font_size > 32) return 5;
+      if (font_size <= 0 || font_size > (styled ? 512 : 32)) return 5;
       CGRect text_bounds = item_bounds;
       BOOL empty = NO;
       int text_error = 0;
-      id<MTLTexture> texture = text_mask_texture(item[@"text"], font_size, w.scale,
-          item_bounds, NSMakePoint(origin_x, origin_y), &text_bounds, uv, &empty, &text_error);
+      id<MTLTexture> texture = text_mask_texture(item[@"text"], family, [item[@"font_weight"] intValue],
+          font_size, w.scale, item_bounds, NSMakePoint(origin_x, origin_y), &text_bounds, uv, &empty, &text_error);
       if (text_error) return text_error;
       if (empty) continue;
       NSUInteger allocation = (NSUInteger)texture.width * texture.height;
@@ -700,18 +865,12 @@ static int present(GPWindow *w, const uint8_t *bytes, int32_t len) {
       text_allocation += allocation;
       bounds = text_bounds;
       [textures addObject:texture];
-      texture_index = textures.count - 1;
+      texture_index = textures.count - 1; mode=1;
     }
-    if (item[@"clip_chain_id"] != NSNull.null) {
-      BOOL found = NO;
-      for (NSDictionary *chain in scene[@"clip_chains"]) {
-        if ([chain[@"id"] isEqual:item[@"clip_chain_id"]]) {
-          found = YES;
-          for (NSDictionary *r in chain[@"rects"]) clip = CGRectIntersection(clip, rect(r));
-          break;
-        }
-      }
-      if (!found) return 5;
+    id clip_id=item[@"clip_chain_id"];
+    if (clip_id != NSNull.null) {
+      if (!exact_int(clip_id, INT32_MIN, INT32_MAX) || !clip_metadata[clip_id]) return 5;
+      for (NSDictionary *r in clip_metadata[clip_id]) clip=CGRectIntersection(clip,rect(r));
     }
     if (CGRectIsEmpty(clip) || CGRectIsNull(clip)) continue;
     double s = w.scale;
@@ -735,10 +894,11 @@ static int present(GPWindow *w, const uint8_t *bytes, int32_t len) {
     draw->texture_index = texture_index;
     NSDictionary *t = transform, *c = color;
     double opacity = n(item, @"opacity");
-    double red = n(c, @"red"), green = n(c, @"green");
-    double blue = n(c, @"blue"), alpha = n(c, @"alpha");
-    if (opacity < 0 || opacity > 1 || red < 0 || red > 255 || green < 0 || green > 255 ||
-        blue < 0 || blue > 255 || alpha < 0 || alpha > 255) return 5;
+    const double color_max = is_paint ? 1.0 : 255.0;
+    double red = is_image ? 1 : n(c, @"red")/color_max, green = is_image ? 1 : n(c, @"green")/color_max;
+    double blue = is_image ? 1 : n(c, @"blue")/color_max, alpha = is_image ? 1 : n(c, @"alpha")/color_max;
+    if (opacity < 0 || opacity > 1 || red < 0 || red > 1 || green < 0 || green > 1 ||
+        blue < 0 || blue > 1 || alpha < 0 || alpha > 1) return 5;
     double xs[] = {CGRectGetMinX(bounds),CGRectGetMaxX(bounds),CGRectGetMinX(bounds),CGRectGetMinX(bounds),CGRectGetMaxX(bounds),CGRectGetMaxX(bounds)};
     double ys[] = {CGRectGetMinY(bounds),CGRectGetMinY(bounds),CGRectGetMaxY(bounds),CGRectGetMaxY(bounds),CGRectGetMinY(bounds),CGRectGetMaxY(bounds)};
     float us[] = {uv[0], uv[2], uv[0], uv[0], uv[2], uv[2]};
@@ -748,9 +908,14 @@ static int present(GPWindow *w, const uint8_t *bytes, int32_t len) {
       double y = n(t,@"b")*xs[i] + n(t,@"d")*ys[i] + n(t,@"ty");
       double px = 2*x/viewport.size.width-1, py = 1-2*y/viewport.size.height;
       if (!isfinite(px) || !isfinite(py) || fabs(px)>1e20 || fabs(py)>1e20) return 5;
-      draw->v[i] = (Vertex){{(float)px,(float)py,0,1}, {(float)(red/255),(float)(green/255),(float)(blue/255),(float)(alpha/255*opacity)}, {us[i],vs[i]}, is_text ? 1u : 0u, 0};
+      const float rw=(float)CGRectGetWidth(bounds), rh=(float)CGRectGetHeight(bounds);
+      const float max_radius=MIN(rw,rh)*.5f;
+      draw->v[i] = (Vertex){{(float)px,(float)py,0,1}, {(float)red,(float)green,(float)blue,(float)(alpha*opacity)},
+        {us[i],vs[i]}, mode, 0, {rw,rh,(float)MIN(radius,max_radius),(float)MIN(border,max_radius)}};
     }
   }
+  // A window which opts into capture needs a blit-capable drawable.
+  if (capture) w.surface.framebufferOnly = NO;
   id<CAMetalDrawable> drawable = [w.surface nextDrawable];
   if (!drawable) return 15;
   MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
@@ -769,31 +934,43 @@ static int present(GPWindow *w, const uint8_t *bytes, int32_t len) {
     [encoder drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:6];
   }
   [encoder endEncoding];
+  BOOL read_pixels=capture;
 #ifdef GPUI_TESTING
-  NSUInteger readback_width=drawable.texture.width, readback_height=drawable.texture.height;
-  NSUInteger readback_stride=((readback_width*4+255)/256)*256;
-  if (!readback_width || !readback_height || readback_width > 16384 || readback_height > 16384 ||
-      readback_width * readback_height > 16 * 1024 * 1024) return 13;
-  id<MTLBuffer> readback=[device newBufferWithLength:readback_stride*readback_height options:MTLResourceStorageModeShared];
-  if (!readback) return 13;
-  id<MTLBlitCommandEncoder> blit=[command blitCommandEncoder];
-  [blit copyFromTexture:drawable.texture sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0)
-    sourceSize:MTLSizeMake(readback_width,readback_height,1) toBuffer:readback destinationOffset:0
-    destinationBytesPerRow:readback_stride destinationBytesPerImage:readback_stride*readback_height];
-  [blit endEncoding];
+  read_pixels=YES;
 #endif
+  NSUInteger readback_width=0, readback_height=0, readback_stride=0;
+  id<MTLBuffer> readback=nil;
+  if (read_pixels) {
+    readback_width=drawable.texture.width;
+    readback_height=drawable.texture.height;
+    readback_stride=((readback_width*4+255)/256)*256;
+    if (!readback_width || !readback_height || readback_width > 16384 || readback_height > 16384 ||
+        readback_stride > max_frame_bytes/readback_height) return 13;
+    readback=[device newBufferWithLength:readback_stride*readback_height options:MTLResourceStorageModeShared];
+    if (!readback) return 13;
+    id<MTLBlitCommandEncoder> blit=[command blitCommandEncoder];
+    if (!blit) return 16;
+    [blit copyFromTexture:drawable.texture sourceSlice:0 sourceLevel:0 sourceOrigin:MTLOriginMake(0,0,0)
+      sourceSize:MTLSizeMake(readback_width,readback_height,1) toBuffer:readback destinationOffset:0
+      destinationBytesPerRow:readback_stride destinationBytesPerImage:readback_stride*readback_height];
+    [blit endEncoding];
+  }
   [command presentDrawable:drawable];
   [command commit];
-  // First slice deliberately keeps one synchronous in-flight frame. No closure
-  // retains MoonBit memory; teardown cannot race frame completion.
+  // A completed command owns neither client bytes nor a borrowed readback.
   [command waitUntilCompleted];
+  if (command.status == MTLCommandBufferStatusCompleted && read_pixels) {
+    NSData *pixels=[NSData dataWithBytes:readback.contents length:readback_stride*readback_height];
+    if (!pixels) return 13;
+    if (capture) {
+      captured_bgra=pixels; captured_window=w.token;
+      captured_width=readback_width; captured_height=readback_height; captured_stride=readback_stride;
+    }
 #ifdef GPUI_TESTING
-  if (command.status == MTLCommandBufferStatusCompleted) {
     frame_width=readback_width; frame_height=readback_height; frame_stride=readback_stride;
-    frame_pixels=[NSData dataWithBytes:readback.contents length:frame_stride*frame_height];
-    frame_window_token=w.token; frame_scale=w.scale;
-  }
+    frame_pixels=pixels; frame_window_token=w.token; frame_scale=w.scale;
 #endif
+  }
   return command.status == MTLCommandBufferStatusCompleted ? 0 : 16;
 }
 // LSUIElement bundles already have Accessory policy. AppKit returns NO when
@@ -838,6 +1015,8 @@ static int32_t native_call(int32_t op, int64_t token, double x, double y, const 
       }
       app_delegate = [GPApplicationDelegate new]; NSApp.delegate = app_delegate;
       windows = [NSMutableDictionary new]; events = [NSMutableArray new]; current=nil; overflow=NO;
+      image_frames=[NSMutableDictionary new]; image_bytes=image_count=0;
+      clear_capture();
       text_events = [NSMutableArray new]; text_overflow=NO; next_text_epoch=0;
       [NSApp finishLaunching]; state = 1; host_epoch++;
       return 0;
@@ -846,6 +1025,7 @@ static int32_t native_call(int32_t op, int64_t token, double x, double y, const 
     if (op == 2) {
       if (!state) return 0;
       for (GPWindow *w in windows.allValues) destroy(w);
+      image_frames=nil; image_bytes=image_count=0; clear_capture();
       events=nil; current=nil; text_result=nil; windows=nil; text_events=nil; text_overflow=NO; white_mask_texture=nil; pipeline=nil; queue=nil; device=nil;
 #ifdef GPUI_TESTING
       [test_clipboard releaseGlobally]; test_clipboard=nil;
@@ -937,7 +1117,7 @@ static int32_t native_call(int32_t op, int64_t token, double x, double y, const 
           if (!frees_slot) return 13;
         }
         destroy(w); return 0;
-      case 9: return present(w,bytes,len);
+      case 9: return present(w,bytes,len,1,NO);
       case 16: return recover_renderer();
       case 15: resize_surface(w); current=@{@"width":@(w.window.contentView.bounds.size.width), @"height":@(w.window.contentView.bounds.size.height), @"scale":@(w.scale)}; return 0;
       case 19: {
@@ -1565,4 +1745,91 @@ int32_t gpui_macos_test_post_escape_v1(int64_t token) {
   (void)token;
   return 9;
 #endif
+}
+
+
+static int check_scene_host(int64_t host) {
+  if (![NSThread isMainThread]) return 18;
+  if (state == 2) return 19;
+  if (!state) return 1;
+  return host == host_epoch ? 0 : 10;
+}
+
+int32_t gpui_macos_upload_image_v1(int64_t host, int64_t resource, int32_t index,
+    int32_t width, int32_t height, const uint8_t *bytes, int32_t length) {
+  int error=check_scene_host(host);
+  if (error) return error;
+  if (index < 0 || index >= 256 || width < 1 || width > 16384 ||
+      height < 1 || height > 16384 || !bytes) return 5;
+  uint64_t size=(uint64_t)width*height*4;
+  if (size > max_frame_bytes) return 13;
+  if (size != (uint64_t)length) return 5;
+  @autoreleasepool {
+    NSNumber *key=@((uint64_t)resource), *frame_key=@(index);
+    NSMutableDictionary *frames=image_frames[key];
+    GPImageFrame *previous=frames[frame_key];
+    NSUInteger base=image_bytes-previous.pixels.length;
+    if (size > max_frame_bytes-base || (!previous && image_count >= 1024)) return 13;
+    NSData *pixels=[NSData dataWithBytes:bytes length:(NSUInteger)size];
+    if (!pixels) return 13;
+    if (!frames) image_frames[key]=frames=[NSMutableDictionary new];
+    GPImageFrame *frame=[GPImageFrame new];
+    frame.pixels=pixels; frame.width=(NSUInteger)width; frame.height=(NSUInteger)height;
+    frames[frame_key]=frame; image_bytes=base+(NSUInteger)size;
+    if (!previous) image_count++;
+    return 0;
+  }
+}
+
+int32_t gpui_macos_release_image_v1(int64_t host, int64_t resource) {
+  int error=check_scene_host(host);
+  if (error) return error;
+  @autoreleasepool {
+    NSNumber *key=@((uint64_t)resource);
+    NSDictionary *frames=image_frames[key];
+    for (GPImageFrame *frame in frames.allValues) image_bytes-=frame.pixels.length;
+    image_count-=frames.count;
+    [image_frames removeObjectForKey:key];
+    return 0;
+  }
+}
+
+int32_t gpui_macos_present_scene_v1(int64_t host, int64_t window, int32_t abi,
+    int32_t capture, const uint8_t *bytes, int32_t length) {
+  int error=check_scene_host(host);
+  if (error) return error;
+  if (abi < 4 || abi > 6 || (capture != 0 && capture != 1) || (capture && abi != 6)) return 9;
+  if (!bytes || length <= 0 || length > 16*1024*1024) return 5;
+  @autoreleasepool {
+    if (capture) clear_capture();
+    GPWindow *target=windows[@(window)];
+    if (!target || !target.window || target.closing) return 10;
+    return present(target,bytes,length,abi,capture != 0);
+  }
+}
+
+int32_t gpui_macos_capture_metrics_v1(int64_t host, int64_t window, int32_t *output) {
+  int error=check_scene_host(host);
+  if (error) return error;
+  if (!output) return 5;
+  if (!captured_bgra || captured_window != window) return 10;
+  output[0]=(int32_t)captured_width; output[1]=(int32_t)captured_height;
+  return 0;
+}
+
+int32_t gpui_macos_capture_copy_v1(int64_t host, int64_t window, uint8_t *output, int32_t capacity) {
+  int error=check_scene_host(host);
+  if (error) return error;
+  if (!captured_bgra || captured_window != window) return 10;
+  if (!output || capacity < 0 || (NSUInteger)capacity != captured_width*captured_height*4) return 5;
+  const uint8_t *source=captured_bgra.bytes;
+  for (NSUInteger y=0; y<captured_height; ++y) {
+    for (NSUInteger x=0; x<captured_width; ++x) {
+      size_t src=y*captured_stride+x*4, dst=(y*captured_width+x)*4;
+      output[dst]=source[src+2]; output[dst+1]=source[src+1];
+      output[dst+2]=source[src]; output[dst+3]=source[src+3];
+    }
+  }
+  clear_capture();
+  return 0;
 }
