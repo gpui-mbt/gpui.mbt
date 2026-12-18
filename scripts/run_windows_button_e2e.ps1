@@ -199,16 +199,25 @@ function Start-ButtonProcess {
 }
 
 function Send-Key {
-  param([string]$Action, [ushort]$VirtualKey, [bool]$KeyUp)
+  param([string]$Action, [ushort]$VirtualKey, [bool]$KeyUp, [switch]$Pair)
   $owner = $script:activeOwner
   if (-not [WindowsButtonE2E.Win32]::IsOwnedWindow($owner.hwnd, $owner.pid) -or
       [WindowsButtonE2E.Win32]::GetForegroundWindow().ToInt64() -ne $owner.hwnd) {
     throw "Owned foreground HWND check failed before SendInput for $Action."
   }
-  $native = [WindowsButtonE2E.Win32]::SendKey($VirtualKey, $KeyUp)
+  if ($Pair -and ($KeyUp -or $VirtualKey -ne 0x1b)) {
+    throw "Paired input is only supported for Escape close."
+  }
+  # Queue the release together with the press before Escape can close the window.
+  $expected = if ($Pair) { 2 } else { 1 }
+  $native = if ($Pair) {
+    [WindowsButtonE2E.Win32]::SendKeyPair($VirtualKey)
+  } else {
+    [WindowsButtonE2E.Win32]::SendKey($VirtualKey, $KeyUp)
+  }
   $event = [ordered]@{
     action = $Action
-    kind = if ($KeyUp) { "key_up" } else { "key_down" }
+    kind = if ($Pair) { "key_press_pair" } elseif ($KeyUp) { "key_up" } else { "key_down" }
     virtual_key = [int]$VirtualKey
     requested = [uint32]$native.Requested
     inserted = [uint32]$native.Inserted
@@ -218,7 +227,7 @@ function Send-Key {
   }
   $script:result.inputs += $event
   Save-Result
-  if ($native.Inserted -ne 1) { throw "SendInput inserted $($native.Inserted) of 1 events for $Action; Win32=$($native.LastError)." }
+  if ($native.Inserted -ne $expected) { throw "SendInput inserted $($native.Inserted) of $expected events for $Action; Win32=$($native.LastError)." }
   Start-Sleep -Milliseconds 100
 }
 
@@ -451,7 +460,7 @@ try {
   $spaceDone = Wait-ButtonState { param($r) $r.activations -eq 2 -and -not $r.pressed } "single Space activation"
   Add-Checkpoint "space_one_activation" "PASS" $spaceDone
 
-  if (-not [WindowsButtonE2E.Win32]::MovePointer($first.hwnd, 144.0, 44.0, [double]$focusedAgain.scale)) { throw "Could not move pointer to the Button client center." }
+  if (-not [WindowsButtonE2E.Win32]::MovePointer($first.hwnd, 144.0, 44.0, [double]$spaceDone.scale)) { throw "Could not move pointer to the Button client center." }
   Start-Sleep -Milliseconds 250
   Send-Mouse "pointer_down" $false
   $pointerDown = Wait-ButtonState { param($r) $r.pressed } "pointer pressed state"
@@ -507,7 +516,7 @@ try {
   if ($restored.activations -ne 0) { throw "Resize restore replayed an earlier activation." }
   Add-Checkpoint "undersized_resize_cancel_restore" "PASS" ([ordered]@{ focused = $resizeFocused; pressed = $resizePressed; hidden = $hidden; stale_release = $staleRelease; restored = $restored })
 
-  Send-Key "escape_close" 0x1b $false; Send-Key "escape_close" 0x1b $true
+  Send-Key "escape_close" 0x1b $false -Pair
   Close-ButtonProcess $first
   Add-Checkpoint "escape_close_cleanup" "PASS" ([ordered]@{ process_id = $first.pid; exit_code = $first.process.ExitCode })
 
@@ -516,7 +525,7 @@ try {
   $reopenedFrame = Wait-ButtonFrame { param($r) -not $r.pressed -and $r.enabled -and -not $r.loading } "reopened completed GPU frame"
   Assert-FrameColor $reopenedFrame @(42, 71, 101, 255) "reopened"
   Add-Checkpoint "fresh_process_reopen" "PASS" ([ordered]@{ state = $reopened; frame = $reopenedFrame })
-  Send-Key "reopened_escape_close" 0x1b $false; Send-Key "reopened_escape_close" 0x1b $true
+  Send-Key "reopened_escape_close" 0x1b $false -Pair
   Close-ButtonProcess $second
   Add-Checkpoint "reopened_cleanup" "PASS" ([ordered]@{ process_id = $second.pid; exit_code = $second.process.ExitCode })
 

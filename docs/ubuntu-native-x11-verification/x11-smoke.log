@@ -1,0 +1,24 @@
+GPUI_X11_WINDOW {"pid":15330,"window":56623119,"width":480,"height":280}
+GPUI_X11_SMOKE started width=480 height=280
+GPUI_X11_SMOKE resized width=480 height=280
+GPUI_X11_FRAME {"window":56623119,"width":480,"height":280}
+GPUI_X11_SMOKE resized width=480 height=280
+GPUI_X11_SMOKE frame completed=1
+GPUI_X11_FRAME {"window":56623119,"width":480,"height":280}
+GPUI_X11_SMOKE frame completed=2
+GPUI_X11_SMOKE resized width=480 height=280
+GPUI_X11_FRAME {"window":56623119,"width":480,"height":280}
+GPUI_X11_SMOKE frame completed=3
+GPUI_X11_SMOKE resized width=480 height=280
+GPUI_X11_FRAME {"window":56623119,"width":480,"height":280}
+GPUI_X11_SMOKE frame completed=4
+GPUI_X11_SMOKE pointer_press x=60 y=62
+GPUI_X11_SMOKE resized width=640 height=360
+GPUI_X11_FRAME {"window":56623119,"width":640,"height":360}
+GPUI_X11_SMOKE resized width=640 height=360
+GPUI_X11_SMOKE frame completed=5
+GPUI_X11_FRAME {"window":56623119,"width":640,"height":360}
+GPUI_X11_SMOKE frame completed=6
+GPUI_X11_SMOKE key character=x
+GPUI_X11_SMOKE key escape
+GPUI_X11_SMOKE exited frames=6
