@@ -46,7 +46,8 @@ fn counter_indicator_width(snapshot : @scene.SceneSnapshot) -> Double {
         @scene.ImageItem(..)
         | @scene.PaintItem(..)
         | @scene.TextItem(..)
-        | @scene.TextRunItem(..) =>
+        | @scene.TextRunItem(..)
+        | @scene.StyledTextRunItem(..) =>
           abort("counter indicator must remain a quad")
       }
     }
@@ -90,7 +91,9 @@ test "portable browser app preserves logical dimensions across DPR changes" {
       @scene.ImageItem(..)
       | @scene.PaintItem(..)
       | @scene.TextItem(..)
-      | @scene.TextRunItem(..) => fail("legacy fixture must remain quad-only")
+      | @scene.TextRunItem(..)
+      | @scene.StyledTextRunItem(..) =>
+        fail("legacy fixture must remain quad-only")
       @scene.QuadItem(id~, transform~, clip_chain_id~, ..) =>
         if id == 4 {
           assert_true(clip_chain_id == Some(0))
@@ -106,7 +109,8 @@ test "portable browser app preserves logical dimensions across DPR changes" {
     @scene.ImageItem(..)
     | @scene.PaintItem(..)
     | @scene.TextItem(..)
-    | @scene.TextRunItem(..) => fail("pointer marker must remain a quad")
+    | @scene.TextRunItem(..)
+    | @scene.StyledTextRunItem(..) => fail("pointer marker must remain a quad")
   }
 
   let status = @browser_app.BrowserDemo::status_json(demo)
