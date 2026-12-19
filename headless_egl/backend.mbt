@@ -377,7 +377,7 @@ pub fn Host::create_window(
   width : Int32,
   height : Int32,
   title : String,
-  visible? : Bool = true,
+  visible~ : Bool = true,
 ) -> Result[@platform.WindowId, @diagnostics.FrameworkError] {
   let bytes = @utf8.encode(title)
   let id = native_create_v2(
