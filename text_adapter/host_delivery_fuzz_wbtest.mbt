@@ -9,7 +9,7 @@ fn fuzz_next_u64(state : Ref[UInt64]) -> UInt64 {
 }
 
 ///|
-fn check_delivery_sequence(input : Array[Int]) -> Result[Unit, String] {
+fn check_delivery_sequence(input : Array[Int32]) -> Result[Unit, String] {
   let (session, field) = adapter_test_session("")
   let host = AdapterTestHost::new()
   let binding = start_host_text(session, host, field.caret_rect().unwrap()).unwrap()
@@ -69,7 +69,7 @@ fn check_delivery_sequence(input : Array[Int]) -> Result[Unit, String] {
 
 ///|
 test "deterministic fuzz host delivery ordering" {
-  let seeds : Array[Array[Int]] = [
+  let seeds : Array[Array[Int32]] = [
     [0x02],
     [0x0a],
     [0x13, 0x0a],
