@@ -64,6 +64,36 @@ test "headless_egl multi-window lifecycle and resize without display" {
 }
 
 ///|
+test "headless_egl hidden window creation and visibility transitions" {
+  let host = expect_ok(Host::start(), "Host::start failed")
+  let w1 = expect_ok(
+    host.create_window(320, 200, "Hidden Main", visible=false),
+    "create_window hidden failed",
+  )
+  let w2 = expect_ok(
+    host.create_window(200, 150, "Visible Welcome", visible=true),
+    "create_window visible failed",
+  )
+  // Drain initial Resized events.
+  ignore(expect_ok(host.dispatch(0), "drain initial events"))
+  // Setting visibility to current state is a no-op; flipping emits VisibilityChanged.
+  expect_ok(host.set_visible(w1, false), "set_visible false noop")
+  assert_eq(expect_ok(host.dispatch(0), "dispatch noop").length(), 0)
+  expect_ok(host.set_visible(w1, true), "set_visible true")
+  let events = expect_ok(host.dispatch(0), "dispatch visibility")
+  assert_eq(events.length(), 1)
+  assert_eq(events[0].window(), w1)
+  assert_true(events[0].kind() == @platform.VisibilityChanged(true))
+  // Destroying w2 leaves w1 alive.
+  expect_ok(host.destroy_window(w2), "destroy w2")
+  assert_eq(
+    expect_ok(host.window_metrics(w1), "w1 alive after w2 destroy"),
+    (320.0, 200.0, 1.0),
+  )
+  expect_ok(host.stop(), "stop")
+}
+
+///|
 test "headless_egl multi-window present_and_capture rounded quad image and styled text" {
   let host = expect_ok(Host::start(), "Host::start failed")
   let w1 = expect_ok(
