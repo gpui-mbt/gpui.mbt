@@ -240,9 +240,11 @@ static void test_stale_handles(void) {
   assert(gpui_x11_wake(TEST_HOST) == GPUI_STALE);
   assert(gpui_x11_exit(TEST_HOST) == GPUI_STALE);
   assert(gpui_x11_create(TEST_HOST, 640, 480, text, 1) == -GPUI_STALE);
+  assert(gpui_x11_create_v2(TEST_HOST, 640, 480, text, 1, 0) == -GPUI_STALE);
   assert(gpui_x11_close(TEST_HOST, TEST_WINDOW) == GPUI_STALE);
   assert(gpui_x11_destroy(TEST_HOST, TEST_WINDOW) == GPUI_STALE);
   assert(gpui_x11_title(TEST_HOST, TEST_WINDOW, text, 1) == GPUI_STALE);
+  assert(gpui_x11_set_visible(TEST_HOST, TEST_WINDOW, 1) == GPUI_STALE);
   assert(gpui_x11_size(TEST_HOST, TEST_WINDOW, 640, 480) == GPUI_STALE);
   assert(gpui_x11_metrics(TEST_HOST, TEST_WINDOW, out) == GPUI_STALE);
   assert(gpui_x11_dispatch(TEST_HOST, 0) == GPUI_STALE);
@@ -952,6 +954,64 @@ static void test_destroy_notify_invalidates_window(void) {
   fixture_drop(&h);
 }
 
+static void test_multi_window_and_visibility(void) {
+  struct host h;
+  fixture_init(&h);
+  h.window = 0;
+  h.xwindow = 0;
+  h.direct_enabled = 0;
+  h.direct_ever_enabled = 0;
+  h.windows[0].id = 101;
+  h.windows[0].xwindow = 4001;
+  h.windows[0].width = 1280;
+  h.windows[0].height = 820;
+  h.windows[0].scale = 1;
+  h.windows[0].configured = 1;
+  h.windows[0].visible = 0;
+  h.windows[1].id = 102;
+  h.windows[1].xwindow = 4002;
+  h.windows[1].width = 600;
+  h.windows[1].height = 700;
+  h.windows[1].scale = 1;
+  h.windows[1].configured = 1;
+  h.windows[1].visible = 1;
+  select_window(&h, &h.windows[1]);
+
+  double metrics[3] = {0};
+  assert(gpui_x11_metrics(TEST_HOST, 101, metrics) == GPUI_OK);
+  assert(metrics[0] == 1280 && metrics[1] == 820 && metrics[2] == 1);
+  assert(gpui_x11_metrics(TEST_HOST, 102, metrics) == GPUI_OK);
+  assert(metrics[0] == 600 && metrics[1] == 700 && metrics[2] == 1);
+
+  /* Visibility transitions emit tag 14; idempotent calls emit nothing. */
+  assert(gpui_x11_set_visible(TEST_HOST, 101, 2) == GPUI_INVALID);
+  assert(gpui_x11_set_visible(TEST_HOST, 101, 0) == GPUI_OK);
+  assert(h.count == 0);
+  assert(gpui_x11_set_visible(TEST_HOST, 101, 1) == GPUI_OK);
+  assert(h.windows[0].visible == 1);
+  double out[EVENT_CAPACITY];
+  assert(gpui_x11_next(TEST_HOST, out) == 1);
+  assert(out[0] == 14 && out[1] == 101 && out[8] == 1);
+
+  /* Destroying one window keeps the other window alive and host running. */
+  assert(gpui_x11_destroy(TEST_HOST, 102) == GPUI_OK);
+  assert(h.state == 0);
+  assert(gpui_x11_next(TEST_HOST, out) == 1 && out[0] == 4 && out[1] == 102);
+  assert(gpui_x11_metrics(TEST_HOST, 102, metrics) == GPUI_STALE);
+  assert(gpui_x11_metrics(TEST_HOST, 101, metrics) == GPUI_OK);
+  assert(metrics[0] == 1280 && metrics[1] == 820);
+
+  /* Destroying the last window via DestroyNotify quiesces the host. */
+  XEvent destroyed = {0};
+  destroyed.xdestroywindow.type = DestroyNotify;
+  destroyed.xdestroywindow.event = 4001;
+  destroyed.xdestroywindow.window = 4001;
+  handle_event(&h, &destroyed);
+  assert(h.state == 1);
+  assert(gpui_x11_next(TEST_HOST, out) == 1 && out[0] == 4 && out[1] == 101);
+  fixture_drop(&h);
+}
+
 int main(void) {
   test_stale_handles();
   test_owner_and_window_validation();
@@ -975,6 +1035,7 @@ int main(void) {
   test_pending_frame_preflight_and_lifetime();
   test_clipboard_pump_preserves_input();
   test_destroy_notify_invalidates_window();
+  test_multi_window_and_visibility();
   puts("GPUI_X11_CONTRACT status=passed display=none");
   return 0;
 }

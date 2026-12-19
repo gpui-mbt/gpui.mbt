@@ -1,6 +1,7 @@
 ///|
-/// Explicitly stopped, UI-owner-thread Linux/X11 backend. One host and
-/// one live window are supported. Native tokens remain private.
+/// Explicitly stopped, UI-owner-thread Linux/X11 backend. One host and up to
+/// 32 concurrent live windows are supported on a shared GLES2 context.
+/// Native tokens remain private.
 pub struct Host {
   priv token : Int32
   priv mut stopped : Bool
@@ -34,13 +35,14 @@ extern "C" fn native_exit(host : Int32) -> Int32 = "gpui_x11_exit"
 
 ///|
 #borrow(title)
-extern "C" fn native_create(
+extern "C" fn native_create_v2(
   host : Int32,
   width : Int32,
   height : Int32,
   title : Bytes,
   length : Int32,
-) -> Int32 = "gpui_x11_create"
+  visible : Int32,
+) -> Int32 = "gpui_x11_create_v2"
 
 ///|
 extern "C" fn native_close(host : Int32, window : Int32) -> Int32 = "gpui_x11_close"
@@ -56,6 +58,13 @@ extern "C" fn native_title(
   title : Bytes,
   length : Int32,
 ) -> Int32 = "gpui_x11_title"
+
+///|
+extern "C" fn native_set_visible(
+  host : Int32,
+  window : Int32,
+  visible : Int32,
+) -> Int32 = "gpui_x11_set_visible"
 
 ///|
 extern "C" fn native_size(
@@ -419,9 +428,21 @@ pub fn Host::create_window(
   width : Int32,
   height : Int32,
   title : String,
+  visible? : Bool = true,
 ) -> Result[@platform.WindowId, @diagnostics.FrameworkError] {
   let bytes = @utf8.encode(title)
-  let id = native_create(self.token, width, height, bytes, bytes.length())
+  let id = native_create_v2(
+    self.token,
+    width,
+    height,
+    bytes,
+    bytes.length(),
+    if visible {
+      1
+    } else {
+      0
+    },
+  )
   if id > 0 {
     Ok(@platform.WindowId::new(id.to_int64()))
   } else {
@@ -447,6 +468,26 @@ pub fn Host::set_title(
   outcome(
     native_title(self.token, window.value().to_int(), bytes, bytes.length()),
     "set_title",
+  )
+}
+
+///|
+pub fn Host::set_visible(
+  self : Host,
+  window : @platform.WindowId,
+  visible : Bool,
+) -> Result[Unit, @diagnostics.FrameworkError] {
+  outcome(
+    native_set_visible(
+      self.token,
+      window.value().to_int(),
+      if visible {
+        1
+      } else {
+        0
+      },
+    ),
+    "set_visible",
   )
 }
 
@@ -603,6 +644,7 @@ fn decode_event(data : FixedArray[Double]) -> @platform.EventKind? {
             ),
           )
       }
+    14 => Some(@platform.VisibilityChanged(detail != 0))
     _ => None
   }
 }

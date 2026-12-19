@@ -23,6 +23,7 @@
 #include <xkbcommon/xkbcommon.h>
 #include <xkbcommon/xkbcommon-compose.h>
 
+#define MAX_X11_WINDOWS 32
 #define QUEUE_CAPACITY 1024
 #define CLIPBOARD_LIMIT (16 * 1024 * 1024)
 #define CLIPBOARD_TIMEOUT_MS 3000
@@ -42,12 +43,24 @@ struct selection_transfer {
   long previous_mask;
   int64_t deadline;
 };
+struct x11_window {
+  int id;
+  Window xwindow;
+  Colormap colormap;
+  int width, height, scale, configured, frame, visible;
+  int keyboard_focus_current;
+  EGLSurface egl_surface;
+  uint8_t *frame_pixels;
+  int frame_width, frame_height, frame_scale;
+};
 struct host {
   int token, window, state, error, wake_fd;
   pthread_t owner;
   Display *display;
   Window xwindow;
   Colormap colormap;
+  struct x11_window windows[MAX_X11_WINDOWS];
+  struct x11_window *active_win;
   Atom wm_protocols, wm_delete, net_name, utf8, clipboard, targets, incr;
   Atom selection_property;
   Window selection_window;
@@ -62,7 +75,7 @@ struct host {
   struct direct_event_meta direct_queue[QUEUE_CAPACITY];
   int read, count, seq, modifiers;
   double px, py;
-  int width, height, scale, configured, frame;
+  int width, height, scale, configured, frame, visible;
   EGLDisplay egl;
   EGLContext context;
   EGLSurface egl_surface;
@@ -89,6 +102,7 @@ static int xerror_depth, stopping;
 static struct host *error_host;
 static int pump(struct host *h, int timeout);
 static void release_window(struct host *h);
+static void release_window_slot(struct host *h, struct x11_window *w);
 
 static int native_e2e_enabled(void) {
   const char *value = getenv("GPUI_NATIVE_E2E");
@@ -105,6 +119,87 @@ static int64_t monotonic_milliseconds(void) {
     return -1;
   return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
+static void sync_active_to_window(struct host *h) {
+  if (!h->active_win) return;
+  struct x11_window *w = h->active_win;
+  w->xwindow = h->xwindow;
+  w->colormap = h->colormap;
+  w->width = h->width;
+  w->height = h->height;
+  w->scale = h->scale;
+  w->configured = h->configured;
+  w->frame = h->frame;
+  w->visible = h->visible;
+  w->keyboard_focus_current = h->keyboard_focus_current;
+  w->egl_surface = h->egl_surface;
+  w->frame_pixels = h->frame_pixels;
+  w->frame_width = h->frame_width;
+  w->frame_height = h->frame_height;
+  w->frame_scale = h->frame_scale;
+}
+static void select_window(struct host *h, struct x11_window *w) {
+  if (h->active_win == w) return;
+  sync_active_to_window(h);
+  h->active_win = w;
+  if (w) {
+    h->window = w->id;
+    h->xwindow = w->xwindow;
+    h->colormap = w->colormap;
+    h->width = w->width;
+    h->height = w->height;
+    h->scale = w->scale;
+    h->configured = w->configured;
+    h->frame = w->frame;
+    h->visible = w->visible;
+    h->keyboard_focus_current = w->keyboard_focus_current;
+    h->egl_surface = w->egl_surface;
+    h->frame_pixels = w->frame_pixels;
+    h->frame_width = w->frame_width;
+    h->frame_height = w->frame_height;
+    h->frame_scale = w->frame_scale;
+  } else {
+    h->window = 0;
+    h->xwindow = 0;
+    h->colormap = 0;
+    h->width = 0;
+    h->height = 0;
+    h->scale = 1;
+    h->configured = 0;
+    h->frame = 0;
+    h->visible = 0;
+    h->keyboard_focus_current = 0;
+    h->egl_surface = EGL_NO_SURFACE;
+    h->frame_pixels = NULL;
+    h->frame_width = 0;
+    h->frame_height = 0;
+    h->frame_scale = 0;
+  }
+}
+static struct x11_window *find_window(struct host *h, int window_id) {
+  if (window_id <= 0) return NULL;
+  for (int i = 0; i < MAX_X11_WINDOWS; ++i) {
+    if (h->windows[i].id == window_id) return &h->windows[i];
+  }
+  return NULL;
+}
+static struct x11_window *find_window_by_xwindow(struct host *h, Window xwin) {
+  if (!xwin) return NULL;
+  for (int i = 0; i < MAX_X11_WINDOWS; ++i) {
+    if (h->windows[i].id && h->windows[i].xwindow == xwin) return &h->windows[i];
+  }
+  return NULL;
+}
+static struct x11_window *any_live_window(struct host *h) {
+  for (int i = 0; i < MAX_X11_WINDOWS; ++i) {
+    if (h->windows[i].id) return &h->windows[i];
+  }
+  return NULL;
+}
+static int is_known_xwindow(struct host *h, Window xwin) {
+  if (!xwin) return 0;
+  if (find_window_by_xwindow(h, xwin)) return 1;
+  return h->xwindow == xwin;
+}
 static int check(int token, struct host **out) {
   pthread_mutex_lock(&registry_mutex);
   int s = !active || active->token != token ? GPUI_STALE :
@@ -115,7 +210,14 @@ static int check(int token, struct host **out) {
 }
 static int window_check(int token, int window, struct host **out) {
   int s = check(token, out);
-  return s ? s : ((*out)->window && (*out)->window == window ? GPUI_OK : GPUI_STALE);
+  if (s) return s;
+  struct x11_window *w = find_window(*out, window);
+  if (w) {
+    select_window(*out, w);
+    return GPUI_OK;
+  }
+  return (!(*out)->active_win && (*out)->window && (*out)->window == window)
+      ? GPUI_OK : GPUI_STALE;
 }
 static void event(struct host *h, int kind, double detail, double x, double y) {
   if (!h->window) return;
@@ -238,7 +340,7 @@ static void keyboard_key(struct host *h, XKeyEvent *e, int pressed) {
  * override, global locale change, or XInitThreads call is made. */
 static int xerror(Display *display, XErrorEvent *e) {
   if (error_host && display == error_host->display) {
-    if (e->error_code == BadWindow && e->resourceid != error_host->xwindow) return 0;
+    if (e->error_code == BadWindow && !is_known_xwindow(error_host, (Window)e->resourceid)) return 0;
     error_host->error = GPUI_NATIVE;
     return 0;
   }
@@ -397,7 +499,8 @@ static void handle_event(struct host *h, XEvent *e) {
   if (e->type == PropertyNotify) { property_event(h, &e->xproperty); return; }
   if (e->type == SelectionClear && e->xselectionclear.selection == h->clipboard) {
     /* An older SelectionClear may be queued behind a fresh copy/reacquire. */
-    h->owns_clipboard = h->xwindow && XGetSelectionOwner(h->display, h->clipboard) == h->xwindow;
+    Window owner = XGetSelectionOwner(h->display, h->clipboard);
+    h->owns_clipboard = is_known_xwindow(h, owner);
     return;
   }
   if (e->type == SelectionNotify && h->selection_wait && !h->selection_done &&
@@ -407,12 +510,21 @@ static void handle_event(struct host *h, XEvent *e) {
     else selection_failed(h, GPUI_UNSUPPORTED);
     return;
   }
-  if (!h->xwindow || e->xany.window != h->xwindow) return;
+  struct x11_window *target = find_window_by_xwindow(h, e->xany.window);
+  if (target) {
+    select_window(h, target);
+  } else if (!h->xwindow || e->xany.window != h->xwindow) {
+    return;
+  }
   switch (e->type) {
     case ConfigureNotify:
       if (valid_size(e->xconfigure.width, e->xconfigure.height, 1) &&
           (h->width != e->xconfigure.width || h->height != e->xconfigure.height)) {
         h->width = e->xconfigure.width; h->height = e->xconfigure.height;
+        if (h->active_win) {
+          h->active_win->width = h->width;
+          h->active_win->height = h->height;
+        }
         event(h, 1, 0, 0, 0);
       }
       break;
@@ -426,6 +538,7 @@ static void handle_event(struct host *h, XEvent *e) {
       if (e->xfocus.mode == NotifyGrab || e->xfocus.mode == NotifyUngrab || e->xfocus.detail == NotifyInferior) break;
       if (h->keyboard_focus_current != (e->type == FocusIn)) {
         reset_direct_text(h); h->keyboard_focus_current = e->type == FocusIn;
+        if (h->active_win) h->active_win->keyboard_focus_current = h->keyboard_focus_current;
         event(h, 6, h->keyboard_focus_current, 0, 0);
       }
       break;
@@ -463,7 +576,21 @@ static void handle_event(struct host *h, XEvent *e) {
       break;
     case DestroyNotify:
       reset_direct_text(h); event(h, 4, 0, 0, 0);
-      h->xwindow = 0; h->state = 1; release_window(h); break;
+      h->xwindow = 0;
+      if (h->active_win) {
+        h->active_win->xwindow = 0;
+        release_window_slot(h, h->active_win);
+        struct x11_window *next = any_live_window(h);
+        if (next) {
+          select_window(h, next);
+        } else {
+          h->state = 1;
+        }
+      } else {
+        h->state = 1;
+        release_window(h);
+      }
+      break;
     default: break;
   }
 }
@@ -474,7 +601,7 @@ static Bool selection_predicate(Display *display, XEvent *e, XPointer data) {
   struct host *h = (struct host *)data;
   return e->type == SelectionRequest || e->type == SelectionNotify ||
       e->type == SelectionClear || e->type == PropertyNotify ||
-      (e->type == DestroyNotify && e->xdestroywindow.window == h->xwindow);
+      (e->type == DestroyNotify && is_known_xwindow(h, e->xdestroywindow.window));
 }
 static int drain_native(struct host *h) {
   int handled = 0;
@@ -495,18 +622,29 @@ static int drain_native(struct host *h) {
 static int pump(struct host *h, int timeout) {
   if (h->error) return h->error;
   if (h->count && !h->selection_wait) return GPUI_OK;
+  int saved_window = h->active_win ? h->active_win->id : 0;
   XFlush(h->display);
   int handled = drain_native(h);
   if (!handled && !h->state && !h->error && timeout > 0) {
     struct pollfd fds[2] = {{ConnectionNumber(h->display), POLLIN, 0}, {h->wake_fd, POLLIN, 0}};
     int r = poll(fds, 2, timeout);
     /* EINTR yields immediately; it must never restart the full timeout. */
-    if (r < 0 && errno == EINTR) return GPUI_OK;
+    if (r < 0 && errno == EINTR) {
+      if (saved_window) {
+        struct x11_window *w = find_window(h, saved_window);
+        if (w) select_window(h, w);
+      }
+      return GPUI_OK;
+    }
     if (r < 0 || (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL))) {
       reset_direct_text(h); h->state = 1; return h->error = GPUI_NATIVE;
     }
     if (fds[1].revents & POLLIN) { uint64_t value; UNUSED(read(h->wake_fd, &value, sizeof(value))); }
     if (fds[0].revents & POLLIN) (void)drain_native(h);
+  }
+  if (saved_window) {
+    struct x11_window *w = find_window(h, saved_window);
+    if (w) select_window(h, w);
   }
   int64_t now = monotonic_milliseconds();
   for (int i = 0; i < TRANSFER_CAPACITY; ++i)
@@ -516,9 +654,17 @@ static int pump(struct host *h, int timeout) {
 
 #include "../platform/linux_renderer/programs.inc.c"
 static void release_renderer(struct host *h, int terminate) {
+  sync_active_to_window(h);
   if (h->egl != EGL_NO_DISPLAY) {
     eglMakeCurrent(h->egl, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-    if (h->egl_surface != EGL_NO_SURFACE) eglDestroySurface(h->egl, h->egl_surface);
+    for (int i = 0; i < MAX_X11_WINDOWS; ++i) {
+      if (h->windows[i].egl_surface != EGL_NO_SURFACE) {
+        eglDestroySurface(h->egl, h->windows[i].egl_surface);
+        h->windows[i].egl_surface = EGL_NO_SURFACE;
+      }
+    }
+    if (!h->active_win && h->egl_surface != EGL_NO_SURFACE)
+      eglDestroySurface(h->egl, h->egl_surface);
     if (h->context != EGL_NO_CONTEXT) eglDestroyContext(h->egl, h->context);
     if (terminate) eglTerminate(h->egl);
   }
@@ -551,18 +697,48 @@ static int prepare_gpu(struct host *h) {
 static int create_gpu(struct host *h) {
   int s = prepare_gpu(h);
   if (s) return s;
-  const EGLint attrs[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
-  h->context = eglCreateContext(h->egl, h->config, EGL_NO_CONTEXT, attrs);
-  if (h->context == EGL_NO_CONTEXT) return GPUI_DEVICE_LOST;
-  h->egl_surface = eglCreateWindowSurface(h->egl, h->config, (EGLNativeWindowType)h->xwindow, NULL);
+  if (h->context == EGL_NO_CONTEXT) {
+    const EGLint attrs[] = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL_NONE};
+    h->context = eglCreateContext(h->egl, h->config, EGL_NO_CONTEXT, attrs);
+    if (h->context == EGL_NO_CONTEXT) return GPUI_DEVICE_LOST;
+  }
+  if (h->egl_surface == EGL_NO_SURFACE) {
+    h->egl_surface = eglCreateWindowSurface(h->egl, h->config, (EGLNativeWindowType)h->xwindow, NULL);
+  }
   if (h->egl_surface == EGL_NO_SURFACE || !eglMakeCurrent(h->egl, h->egl_surface, h->egl_surface, h->context))
     return GPUI_SURFACE_LOST;
+  if (h->active_win) h->active_win->egl_surface = h->egl_surface;
   /* Swap completion means renderer readiness, not a compositor timestamp. */
   eglSwapInterval(h->egl, 1);
   return create_programs(h);
 }
+static void release_window_slot(struct host *h, struct x11_window *w) {
+  if (!w || !w->id) return;
+  if (h->active_win == w) {
+    sync_active_to_window(h);
+    reset_direct_text(h);
+    select_window(h, NULL);
+  }
+  if (h->egl != EGL_NO_DISPLAY && w->egl_surface != EGL_NO_SURFACE) {
+    eglMakeCurrent(h->egl, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    eglDestroySurface(h->egl, w->egl_surface);
+    w->egl_surface = EGL_NO_SURFACE;
+  }
+  if (h->display) {
+    begin_xerror_scope(h);
+    if (w->xwindow) XDestroyWindow(h->display, w->xwindow);
+    if (w->colormap) XFreeColormap(h->display, w->colormap);
+    end_xerror_scope(h);
+  }
+  free(w->frame_pixels);
+  memset(w, 0, sizeof(*w));
+  w->egl_surface = EGL_NO_SURFACE;
+}
 static void release_window(struct host *h) {
   reset_direct_text(h);
+  for (int i = 0; i < MAX_X11_WINDOWS; ++i) {
+    if (h->windows[i].id) release_window_slot(h, &h->windows[i]);
+  }
   release_renderer(h, 0);
   for (int i = 0; i < TRANSFER_CAPACITY; ++i) finish_transfer(h, &h->transfers[i]);
   if (h->display) {
@@ -574,10 +750,11 @@ static void release_window(struct host *h) {
     end_xerror_scope(h);
   }
   h->xwindow = 0; h->colormap = 0; h->window = 0; h->configured = 0;
-  h->frame = 0;
+  h->frame = 0; h->visible = 0;
   h->keyboard_focus_current = 0; h->owns_clipboard = 0;
   free(h->frame_pixels); h->frame_pixels = NULL;
   h->frame_width = h->frame_height = h->frame_scale = 0;
+  h->active_win = NULL;
 }
 static void release_host(struct host *h) {
   release_window(h); release_renderer(h, 1);
@@ -607,6 +784,7 @@ int32_t gpui_x11_start(int32_t abi) {
   if (!h) { pthread_mutex_unlock(&registry_mutex); return -GPUI_RESOURCE; }
   h->wake_fd = -1; h->owner = pthread_self(); h->scale = 1;
   h->egl = EGL_NO_DISPLAY; h->context = EGL_NO_CONTEXT; h->egl_surface = EGL_NO_SURFACE;
+  for (int i = 0; i < MAX_X11_WINDOWS; ++i) h->windows[i].egl_surface = EGL_NO_SURFACE;
   h->display = XOpenDisplay(NULL);
   h->wake_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
   h->xkb = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
@@ -671,16 +849,22 @@ static int title_valid(const uint8_t *title, int length) {
   return length >= 0 && length <= 4096 && (title || !length) &&
       !(length && memchr(title, 0, (size_t)length)) && direct_utf8_valid(title, length);
 }
-static void set_title(struct host *h, const uint8_t *title, int length) {
-  XChangeProperty(h->display, h->xwindow, h->net_name, h->utf8, 8, PropModeReplace, title, length);
-  XChangeProperty(h->display, h->xwindow, XA_WM_NAME, h->utf8, 8, PropModeReplace, title, length);
+static void set_title(struct host *h, Window xwin, const uint8_t *title, int length) {
+  XChangeProperty(h->display, xwin, h->net_name, h->utf8, 8, PropModeReplace, title, length);
+  XChangeProperty(h->display, xwin, XA_WM_NAME, h->utf8, 8, PropModeReplace, title, length);
 }
-int32_t gpui_x11_create(int32_t token, int32_t w, int32_t hh, const uint8_t *title, int32_t length) {
+int32_t gpui_x11_create_v2(int32_t token, int32_t w, int32_t hh,
+                           const uint8_t *title, int32_t length, int32_t visible) {
   struct host *h; int s = check(token, &h); if (s) return -s;
   if (h->state) return -GPUI_STOPPING;
-  if (h->window) return -GPUI_BUSY;
-  if (!valid_size(w, hh, 1) || !title_valid(title, length)) return -GPUI_INVALID;
+  if (!valid_size(w, hh, 1) || !title_valid(title, length) || (visible != 0 && visible != 1))
+    return -GPUI_INVALID;
   if (next_window == INT_MAX) return -GPUI_RESOURCE;
+  struct x11_window *slot = NULL;
+  for (int i = 0; i < MAX_X11_WINDOWS; ++i) {
+    if (!h->windows[i].id) { slot = &h->windows[i]; break; }
+  }
+  if (!slot) return -GPUI_RESOURCE;
   s = prepare_gpu(h); if (s) return -s;
   EGLint visual_id;
   if (!eglGetConfigAttrib(h->egl, h->config, EGL_NATIVE_VISUAL_ID, &visual_id)) return -GPUI_DEVICE_LOST;
@@ -689,35 +873,67 @@ int32_t gpui_x11_create(int32_t token, int32_t w, int32_t hh, const uint8_t *tit
   if (!visual || !n) { XFree(visual); return -GPUI_UNSUPPORTED; }
   Window root = RootWindow(h->display, visual->screen);
   begin_xerror_scope(h);
-  h->colormap = XCreateColormap(h->display, root, visual->visual, AllocNone);
+  Colormap cmap = XCreateColormap(h->display, root, visual->visual, AllocNone);
   XSetWindowAttributes attrs = {0};
-  attrs.colormap = h->colormap; attrs.border_pixel = 0;
+  attrs.colormap = cmap; attrs.border_pixel = 0;
   attrs.event_mask = StructureNotifyMask | ExposureMask | FocusChangeMask | PointerMotionMask |
       EnterWindowMask | LeaveWindowMask | ButtonPressMask | ButtonReleaseMask |
       KeyPressMask | KeyReleaseMask | PropertyChangeMask;
-  h->xwindow = XCreateWindow(h->display, root, 0, 0, (unsigned)w, (unsigned)hh, 0,
+  Window xwin = XCreateWindow(h->display, root, 0, 0, (unsigned)w, (unsigned)hh, 0,
       visual->depth, InputOutput, visual->visual, CWColormap | CWBorderPixel | CWEventMask, &attrs);
   XFree(visual);
-  if (!h->xwindow) { end_xerror_scope(h); release_window(h); return -GPUI_NATIVE; }
-  h->width = w; h->height = hh; h->scale = 1;
-  XSetWMProtocols(h->display, h->xwindow, &h->wm_delete, 1);
+  if (!xwin) {
+    if (cmap) XFreeColormap(h->display, cmap);
+    end_xerror_scope(h);
+    return -GPUI_NATIVE;
+  }
+  XSetWMProtocols(h->display, xwin, &h->wm_delete, 1);
   XClassHint class_hint = {.res_name = "gpui", .res_class = "gpui.mbt"};
-  XSetClassHint(h->display, h->xwindow, &class_hint);
+  XSetClassHint(h->display, xwin, &class_hint);
   unsigned long pid = (unsigned long)getpid();
-  XChangeProperty(h->display, h->xwindow, XInternAtom(h->display, "_NET_WM_PID", False),
+  XChangeProperty(h->display, xwin, XInternAtom(h->display, "_NET_WM_PID", False),
       XA_CARDINAL, 32, PropModeReplace, (unsigned char *)&pid, 1);
-  set_title(h, title, length);
-  XDefineCursor(h->display, h->xwindow, h->cursors[h->cursor_kind]);
-  XMapWindow(h->display, h->xwindow); end_xerror_scope(h);
-  s = h->error ? h->error : create_gpu(h);
-  if (s) { release_window(h); return -s; }
-  h->window = next_window++; h->configured = 1;
+  set_title(h, xwin, title, length);
+  XDefineCursor(h->display, xwin, h->cursors[h->cursor_kind]);
+  if (visible) XMapWindow(h->display, xwin);
+  end_xerror_scope(h);
+  if (h->error) {
+    begin_xerror_scope(h);
+    XDestroyWindow(h->display, xwin);
+    if (cmap) XFreeColormap(h->display, cmap);
+    end_xerror_scope(h);
+    return -h->error;
+  }
+  slot->id = next_window++;
+  slot->xwindow = xwin;
+  slot->colormap = cmap;
+  slot->width = w;
+  slot->height = hh;
+  slot->scale = 1;
+  slot->configured = 1;
+  slot->frame = 0;
+  slot->visible = visible;
+  slot->keyboard_focus_current = 0;
+  slot->egl_surface = EGL_NO_SURFACE;
+  slot->frame_pixels = NULL;
+  slot->frame_width = slot->frame_height = slot->frame_scale = 0;
+  select_window(h, slot);
+  s = create_gpu(h);
+  if (s) {
+    release_window_slot(h, slot);
+    struct x11_window *prev = any_live_window(h);
+    if (prev) select_window(h, prev);
+    return -s;
+  }
   event(h, 1, 0, 0, 0);
   if (native_e2e_enabled()) {
-    fprintf(stderr, "GPUI_X11_WINDOW {\"pid\":%ld,\"window\":%lu,\"width\":%d,\"height\":%d}\n", (long)getpid(), h->xwindow, w, hh);
+    fprintf(stderr, "GPUI_X11_WINDOW {\"pid\":%ld,\"window\":%lu,\"width\":%d,\"height\":%d}\n", (long)getpid(), xwin, w, hh);
     fflush(stderr);
   }
-  return h->window;
+  return slot->id;
+}
+int32_t gpui_x11_create(int32_t token, int32_t w, int32_t hh, const uint8_t *title, int32_t length) {
+  return gpui_x11_create_v2(token, w, hh, title, length, 1);
 }
 int32_t gpui_x11_close(int32_t token, int32_t window) {
   struct host *h; int s = window_check(token, window, &h); if (s) return s;
@@ -725,17 +941,46 @@ int32_t gpui_x11_close(int32_t token, int32_t window) {
 }
 int32_t gpui_x11_destroy(int32_t token, int32_t window) {
   struct host *h; int s = check(token, &h); if (s) return s;
+  struct x11_window *w = find_window(h, window);
+  if (w) {
+    select_window(h, w);
+    event(h, 4, 0, 0, 0);
+    release_window_slot(h, w);
+    struct x11_window *next = any_live_window(h);
+    if (next) select_window(h, next);
+    if (h->display) XFlush(h->display);
+    return h->error;
+  }
   if (window > 0 && window < next_window && h->window != window) return GPUI_OK;
   if (!window || h->window != window) return GPUI_STALE;
   h->read = h->count = 0;
-  event(h, 4, 0, 0, 0); release_window(h); XFlush(h->display); return h->error;
+  event(h, 4, 0, 0, 0); release_window(h);
+  if (h->display) XFlush(h->display);
+  return h->error;
 }
 int32_t gpui_x11_title(int32_t token, int32_t window, const uint8_t *title, int32_t length) {
   struct host *h; int s = window_check(token, window, &h); if (s) return s;
   if (!title_valid(title, length)) return GPUI_INVALID;
   begin_xerror_scope(h);
-  set_title(h, title, length);
+  set_title(h, h->xwindow, title, length);
   end_xerror_scope(h);
+  return h->error;
+}
+int32_t gpui_x11_set_visible(int32_t token, int32_t window, int32_t visible) {
+  struct host *h; int s = window_check(token, window, &h); if (s) return s;
+  if (visible != 0 && visible != 1) return GPUI_INVALID;
+  if (h->visible == visible) return GPUI_OK;
+  if (h->display && h->xwindow) {
+    begin_xerror_scope(h);
+    if (visible) XMapWindow(h->display, h->xwindow);
+    else XUnmapWindow(h->display, h->xwindow);
+    XFlush(h->display);
+    end_xerror_scope(h);
+    if (h->error) return h->error;
+  }
+  h->visible = visible;
+  if (h->active_win) h->active_win->visible = visible;
+  event(h, 14, visible, 0, 0);
   return h->error;
 }
 int32_t gpui_x11_size(int32_t token, int32_t window, int32_t w, int32_t hh) {
@@ -769,8 +1014,16 @@ static void consume_event(struct host *h) {
   /* Release renderer readiness only after its own window's completion has
    * reached the application. Stale old-window records cannot unlock a new
    * window's pending frame. Recovery keeps this gate until the record drains. */
-  if (h->queue[h->read][0] == 5 && h->queue[h->read][1] == h->window)
-    h->frame = 0;
+  if (h->queue[h->read][0] == 5) {
+    int wid = (int)h->queue[h->read][1];
+    struct x11_window *w = find_window(h, wid);
+    if (w) {
+      w->frame = 0;
+      if (h->active_win == w) h->frame = 0;
+    } else if (wid == h->window) {
+      h->frame = 0;
+    }
+  }
   memset(&h->direct_queue[h->read], 0, sizeof(h->direct_queue[h->read]));
   h->read = (h->read + 1) % QUEUE_CAPACITY; --h->count;
 }
@@ -841,6 +1094,7 @@ static int submit_frame(struct host *h) {
    * outstanding. Otherwise a redraw-after-every-event client can perpetually
    * renew a completion backlog and starve native input behind the queue fence. */
   h->frame = 1;
+  if (h->active_win) h->active_win->frame = 1;
   if (native_e2e_enabled()) {
     fprintf(stderr, "GPUI_X11_FRAME {\"window\":%lu,\"width\":%d,\"height\":%d}\n", h->xwindow, h->width, h->height);
     fflush(stderr);
@@ -853,7 +1107,15 @@ static int submit_frame(struct host *h) {
 int32_t gpui_x11_recover(int32_t token, int32_t window) {
   struct host *h; int s = window_check(token, window, &h); if (s) return s;
   if (h->state) return GPUI_STOPPING;
-  release_renderer(h, 0); s = create_gpu(h);
+  if (h->active_win && h->egl != EGL_NO_DISPLAY && h->egl_surface != EGL_NO_SURFACE) {
+    eglMakeCurrent(h->egl, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    eglDestroySurface(h->egl, h->egl_surface);
+    h->egl_surface = EGL_NO_SURFACE;
+    h->active_win->egl_surface = EGL_NO_SURFACE;
+  } else {
+    release_renderer(h, 0);
+  }
+  s = create_gpu(h);
   if (s) release_renderer(h, 0);
   return s;
 }
@@ -867,6 +1129,10 @@ int32_t gpui_x11_capability(int32_t token, int32_t capability) {
 int32_t gpui_x11_write_clipboard(int32_t token, const uint8_t *bytes, int32_t length) {
   struct host *h; int s = check(token, &h); if (s) return s;
   if (h->state) return GPUI_STOPPING;
+  if (!h->window) {
+    struct x11_window *any = any_live_window(h);
+    if (any) select_window(h, any);
+  }
   if (!h->window) return GPUI_STALE;
   if (length < 0 || (!bytes && length)) return GPUI_INVALID;
   if (length > CLIPBOARD_LIMIT) return GPUI_RESOURCE;
@@ -885,12 +1151,16 @@ int32_t gpui_x11_write_clipboard(int32_t token, const uint8_t *bytes, int32_t le
 int32_t gpui_x11_read_clipboard(int32_t token) {
   struct host *h; int s = check(token, &h); if (s) return s;
   if (h->state) return GPUI_STOPPING;
+  if (!h->window) {
+    struct x11_window *any = any_live_window(h);
+    if (any) select_window(h, any);
+  }
   if (!h->window) return GPUI_STALE;
   if (h->selection_wait) return GPUI_BUSY;
   free(h->clipboard_result); h->clipboard_result = NULL; h->clipboard_result_length = 0;
   Window owner = XGetSelectionOwner(h->display, h->clipboard);
   if (owner == None) return GPUI_OK;
-  if (owner == h->xwindow) {
+  if (is_known_xwindow(h, owner)) {
     h->clipboard_result = malloc(h->clipboard_owned_length ? h->clipboard_owned_length : 1);
     if (!h->clipboard_result) return GPUI_RESOURCE;
     if (h->clipboard_owned_length) memcpy(h->clipboard_result, h->clipboard_owned, h->clipboard_owned_length);
@@ -952,9 +1222,18 @@ int32_t gpui_x11_set_cursor(int32_t token, int32_t cursor) {
   if (cursor < 0 || cursor > 2) return GPUI_INVALID;
   if (!h->cursors[cursor]) return GPUI_UNSUPPORTED;
   h->cursor_kind = cursor;
-  if (h->xwindow) {
+  if (h->display) {
+    int applied = 0;
     begin_xerror_scope(h);
-    XDefineCursor(h->display, h->xwindow, h->cursors[cursor]);
+    for (int i = 0; i < MAX_X11_WINDOWS; ++i) {
+      if (h->windows[i].id && h->windows[i].xwindow) {
+        XDefineCursor(h->display, h->windows[i].xwindow, h->cursors[cursor]);
+        applied = 1;
+      }
+    }
+    if (!applied && h->xwindow) {
+      XDefineCursor(h->display, h->xwindow, h->cursors[cursor]);
+    }
     end_xerror_scope(h);
   }
   return h->error;

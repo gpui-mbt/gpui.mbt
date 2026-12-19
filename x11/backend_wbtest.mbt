@@ -76,4 +76,9 @@ test "X11 maps renderer completion and terminal window records" {
   data[0] = 6.0
   data[8] = 1.0
   assert_true(decode_event(data) is Some(@platform.FocusChanged(true)))
+  data[0] = 14.0
+  data[8] = 1.0
+  assert_true(decode_event(data) is Some(@platform.VisibilityChanged(true)))
+  data[8] = 0.0
+  assert_true(decode_event(data) is Some(@platform.VisibilityChanged(false)))
 }
