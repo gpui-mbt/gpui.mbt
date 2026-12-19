@@ -13,10 +13,15 @@ int32_t gpui_headless_egl_exit(int32_t host);
 int32_t gpui_headless_egl_state(int32_t host);
 int32_t gpui_headless_egl_create(int32_t host, int32_t width, int32_t height,
                                  const uint8_t *title, int32_t length);
+int32_t gpui_headless_egl_create_v2(int32_t host, int32_t width, int32_t height,
+                                    const uint8_t *title, int32_t length,
+                                    int32_t visible);
 int32_t gpui_headless_egl_close(int32_t host, int32_t window);
 int32_t gpui_headless_egl_destroy(int32_t host, int32_t window);
 int32_t gpui_headless_egl_title(int32_t host, int32_t window,
                                 const uint8_t *title, int32_t length);
+int32_t gpui_headless_egl_set_visible(int32_t host, int32_t window,
+                                      int32_t visible);
 int32_t gpui_headless_egl_size(int32_t host, int32_t window, int32_t width,
                                int32_t height);
 int32_t gpui_headless_egl_metrics(int32_t host, int32_t window,

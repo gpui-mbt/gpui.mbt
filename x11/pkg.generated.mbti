@@ -18,7 +18,7 @@ pub struct Host {
   // private fields
 }
 pub fn Host::copy_frame(Self, @platform.WindowId, FixedArray[Byte]) -> Result[Unit, @diagnostics.FrameworkError]
-pub fn Host::create_window(Self, Int32, Int32, String) -> Result[@platform.WindowId, @diagnostics.FrameworkError]
+pub fn Host::create_window(Self, Int32, Int32, String, visible? : Bool) -> Result[@platform.WindowId, @diagnostics.FrameworkError]
 pub fn Host::destroy_window(Self, @platform.WindowId) -> Result[Unit, @diagnostics.FrameworkError]
 pub fn Host::direct_keyboard_text_epoch(Self, @platform.WindowId) -> Result[Int32, @diagnostics.FrameworkError]
 pub fn Host::dispatch(Self, Int32) -> Result[Array[@platform.Event], @diagnostics.FrameworkError]
@@ -37,6 +37,7 @@ pub fn Host::set_cursor(Self, @platform.Cursor) -> Result[Unit, @diagnostics.Fra
 pub fn Host::set_direct_keyboard_text(Self, @platform.WindowId, Bool) -> Result[Unit, @diagnostics.FrameworkError]
 pub fn Host::set_size(Self, @platform.WindowId, Int32, Int32) -> Result[Unit, @diagnostics.FrameworkError]
 pub fn Host::set_title(Self, @platform.WindowId, String) -> Result[Unit, @diagnostics.FrameworkError]
+pub fn Host::set_visible(Self, @platform.WindowId, Bool) -> Result[Unit, @diagnostics.FrameworkError]
 pub fn Host::start() -> Result[Self, @diagnostics.FrameworkError]
 pub fn Host::state(Self) -> HostState
 pub fn Host::stop(Self) -> Result[Unit, @diagnostics.FrameworkError]

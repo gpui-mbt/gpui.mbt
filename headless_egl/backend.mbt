@@ -35,13 +35,14 @@ extern "C" fn native_exit(host : Int32) -> Int32 = "gpui_headless_egl_exit"
 
 ///|
 #borrow(title)
-extern "C" fn native_create(
+extern "C" fn native_create_v2(
   host : Int32,
   width : Int32,
   height : Int32,
   title : Bytes,
   length : Int32,
-) -> Int32 = "gpui_headless_egl_create"
+  visible : Int32,
+) -> Int32 = "gpui_headless_egl_create_v2"
 
 ///|
 extern "C" fn native_close(host : Int32, window : Int32) -> Int32 = "gpui_headless_egl_close"
@@ -57,6 +58,13 @@ extern "C" fn native_title(
   title : Bytes,
   length : Int32,
 ) -> Int32 = "gpui_headless_egl_title"
+
+///|
+extern "C" fn native_set_visible(
+  host : Int32,
+  window : Int32,
+  visible : Int32,
+) -> Int32 = "gpui_headless_egl_set_visible"
 
 ///|
 extern "C" fn native_size(
@@ -369,9 +377,21 @@ pub fn Host::create_window(
   width : Int32,
   height : Int32,
   title : String,
+  visible~ : Bool = true,
 ) -> Result[@platform.WindowId, @diagnostics.FrameworkError] {
   let bytes = @utf8.encode(title)
-  let id = native_create(self.token, width, height, bytes, bytes.length())
+  let id = native_create_v2(
+    self.token,
+    width,
+    height,
+    bytes,
+    bytes.length(),
+    if visible {
+      1
+    } else {
+      0
+    },
+  )
   if id > 0 {
     Ok(@platform.WindowId::new(id.to_int64()))
   } else {
@@ -405,6 +425,26 @@ pub fn Host::set_title(
   outcome(
     native_title(self.token, window.value().to_int(), bytes, bytes.length()),
     "set_title",
+  )
+}
+
+///|
+pub fn Host::set_visible(
+  self : Host,
+  window : @platform.WindowId,
+  visible : Bool,
+) -> Result[Unit, @diagnostics.FrameworkError] {
+  outcome(
+    native_set_visible(
+      self.token,
+      window.value().to_int(),
+      if visible {
+        1
+      } else {
+        0
+      },
+    ),
+    "set_visible",
   )
 }
 
@@ -456,6 +496,7 @@ fn decode_event(data : FixedArray[Double]) -> @platform.EventKind? {
     3 => Some(@platform.CloseRequested)
     4 => Some(@platform.Destroyed)
     5 => Some(@platform.FrameCompleted)
+    14 => Some(@platform.VisibilityChanged(data[8].to_int() != 0))
     _ => None
   }
 }

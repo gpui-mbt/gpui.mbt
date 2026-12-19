@@ -6,7 +6,8 @@
  * only. Event buffer: kind, window, sequence, scale, width, height, x, y,
  * detail, mods. Key tags 11/12 use slot 6 for the Unicode scalar and
  * slot 7 for repeat (press: exact 0/1, release: 0). Text tag 13 uses zero
- * slots 6/7. Physical presses are 0; server repeats are 1, with no fake
+ * slots 6/7. Visibility tag 14 uses slot 8 for 0 (hidden) or 1 (visible).
+ * Physical presses are 0; server repeats are 1, with no fake
  * release. Frame: viewport x/y/w/h/scale, followed by 19 doubles per quad:
  * bounds(4), RGBA(4), affine(6), opacity, intersected clip(4).
  */
@@ -19,10 +20,13 @@ int32_t gpui_x11_exit(int32_t host);
 int32_t gpui_x11_state(int32_t host);
 int32_t gpui_x11_create(int32_t host, int32_t width, int32_t height,
                     const uint8_t *title, int32_t length);
+int32_t gpui_x11_create_v2(int32_t host, int32_t width, int32_t height,
+                    const uint8_t *title, int32_t length, int32_t visible);
 int32_t gpui_x11_close(int32_t host, int32_t window);
 int32_t gpui_x11_destroy(int32_t host, int32_t window);
 int32_t gpui_x11_title(int32_t host, int32_t window, const uint8_t *title,
                    int32_t length);
+int32_t gpui_x11_set_visible(int32_t host, int32_t window, int32_t visible);
 int32_t gpui_x11_size(int32_t host, int32_t window, int32_t width, int32_t height);
 int32_t gpui_x11_metrics(int32_t host, int32_t window, double *metrics);
 int32_t gpui_x11_dispatch(int32_t host, int32_t timeout_ms);

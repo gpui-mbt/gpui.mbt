@@ -22,7 +22,7 @@
 struct headless_window {
   int id;
   int width, height, scale;
-  int configured, frame;
+  int configured, frame, visible;
   EGLSurface egl_surface;
   uint8_t *frame_pixels;
   int frame_width, frame_height, frame_scale;
@@ -395,15 +395,17 @@ int32_t gpui_headless_egl_exit(int32_t token) {
   return GPUI_OK;
 }
 
-int32_t gpui_headless_egl_create(int32_t token, int32_t w, int32_t hh,
-                                 const uint8_t *title, int32_t length) {
+int32_t gpui_headless_egl_create_v2(int32_t token, int32_t w, int32_t hh,
+                                    const uint8_t *title, int32_t length,
+                                    int32_t visible) {
   struct host *h;
   int s = check(token, &h);
   if (s)
     return -s;
   if (h->state)
     return -GPUI_STOPPING;
-  if (!valid_size(w, hh, 1) || !title_valid(title, length))
+  if (!valid_size(w, hh, 1) || !title_valid(title, length) ||
+      (visible != 0 && visible != 1))
     return -GPUI_INVALID;
   if (next_window == INT_MAX)
     return -GPUI_RESOURCE;
@@ -447,6 +449,7 @@ int32_t gpui_headless_egl_create(int32_t token, int32_t w, int32_t hh,
   slot->scale = 1;
   slot->configured = 1;
   slot->frame = 0;
+  slot->visible = visible;
   slot->egl_surface = surf;
   slot->frame_pixels = NULL;
   slot->frame_width = 0;
@@ -456,6 +459,11 @@ int32_t gpui_headless_egl_create(int32_t token, int32_t w, int32_t hh,
   select_window(h, slot);
   push_event(h, slot->id, w, hh, 1, 1, 0, 0, 0);
   return slot->id;
+}
+
+int32_t gpui_headless_egl_create(int32_t token, int32_t w, int32_t hh,
+                                 const uint8_t *title, int32_t length) {
+  return gpui_headless_egl_create_v2(token, w, hh, title, length, 1);
 }
 
 int32_t gpui_headless_egl_close(int32_t token, int32_t window) {
@@ -500,6 +508,21 @@ int32_t gpui_headless_egl_title(int32_t token, int32_t window,
   free(h->active_win->title);
   h->active_win->title = copy;
   return GPUI_OK;
+}
+
+int32_t gpui_headless_egl_set_visible(int32_t token, int32_t window,
+                                      int32_t visible) {
+  struct host *h;
+  int s = window_check(token, window, &h);
+  if (s)
+    return s;
+  if (visible != 0 && visible != 1)
+    return GPUI_INVALID;
+  if (h->active_win->visible == visible)
+    return GPUI_OK;
+  h->active_win->visible = visible;
+  push_event(h, h->window, h->width, h->height, h->scale, 14, visible, 0, 0);
+  return h->error;
 }
 
 int32_t gpui_headless_egl_size(int32_t token, int32_t window, int32_t w,
