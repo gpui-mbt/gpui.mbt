@@ -82,8 +82,8 @@ test "headless_egl hidden window creation and visibility transitions" {
   expect_ok(host.set_visible(w1, true), "set_visible true")
   let events = expect_ok(host.dispatch(0), "dispatch visibility")
   assert_eq(events.length(), 1)
-  assert_eq(events[0].window(), w1)
-  assert_true(events[0].kind() == @platform.VisibilityChanged(true))
+  assert_eq(events[0].window().value(), w1.value())
+  assert_true(events[0].kind() is @platform.VisibilityChanged(true))
   // Destroying w2 leaves w1 alive.
   expect_ok(host.destroy_window(w2), "destroy w2")
   assert_eq(
