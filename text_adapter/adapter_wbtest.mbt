@@ -559,3 +559,147 @@ test "direct commit while idle inserts text and preserves subsequent composition
     _ => abort("composition commit after direct insert was not applied")
   }
 }
+
+///|
+test "commit duplicates and older host observations do not edit or republish" {
+  let (session, field) = adapter_test_session("")
+  let host = AdapterTestHost::new()
+  let binding = start_host_text(session, host, field.caret_rect().unwrap()).unwrap()
+  let first = adapter_event(2L, binding.epoch(), @text_host.Commit(text="😀"))
+  assert_true(
+    apply_host_text_event(
+      session, host, binding, first, adapter_test_measure, adapter_test_admit,
+    )
+    is Ok(Applied(_)),
+  )
+  let before = session.snapshot()
+  let old = adapter_event(1L, binding.epoch(), @text_host.Commit(text="日"))
+  for event in [old, first] {
+    assert_true(
+      apply_host_text_event(
+        session, host, binding, event, adapter_test_measure, adapter_test_admit,
+      )
+      is Err(InvalidEvent),
+    )
+  }
+  let after = session.snapshot()
+  assert_eq(after.field().committed_document().text(), "😀")
+  assert_eq(after.published_revision(), before.published_revision())
+  assert_eq(
+    after.committed_document_revision(),
+    before.committed_document_revision(),
+  )
+  assert_eq(after.delivery_watermark(), before.delivery_watermark())
+  assert_eq(host.updates.length(), 2)
+}
+
+///|
+test "nonpositive host observations cannot preempt the first valid sequence" {
+  let (session, field) = adapter_test_session("")
+  let host = AdapterTestHost::new()
+  let binding = start_host_text(session, host, field.caret_rect().unwrap()).unwrap()
+  for sequence in [-1L, 0L] {
+    let invalid = adapter_event(
+      sequence,
+      binding.epoch(),
+      @text_host.Commit(text="x"),
+    )
+    assert_true(
+      apply_host_text_event(
+        session, host, binding, invalid, adapter_test_measure, adapter_test_admit,
+      )
+      is Err(InvalidEvent),
+    )
+  }
+  let good = adapter_event(1L, binding.epoch(), @text_host.Commit(text="日"))
+  assert_true(
+    apply_host_text_event(
+      session, host, binding, good, adapter_test_measure, adapter_test_admit,
+    )
+    is Ok(Applied(_)),
+  )
+  assert_eq(session.snapshot().field().committed_document().text(), "日")
+  assert_eq(host.updates.length(), 2)
+}
+
+///|
+test "a new host binding starts its own observation order" {
+  let (session, field) = adapter_test_session("")
+  let host = AdapterTestHost::new()
+  let first = start_host_text(session, host, field.caret_rect().unwrap()).unwrap()
+  let last = adapter_event(90L, first.epoch(), @text_host.Commit(text="日"))
+  ignore(
+    apply_host_text_event(
+      session, host, first, last, adapter_test_measure, adapter_test_admit,
+    ).unwrap(),
+  )
+  end_host_text(session, host, first).unwrap()
+  host.epoch.val = first.epoch() + 1UL
+  let next = start_host_text(session, host, field.caret_rect().unwrap()).unwrap()
+  assert_true(
+    apply_host_text_event(
+      session, host, next, last, adapter_test_measure, adapter_test_admit,
+    )
+    is Err(StaleEpoch),
+  )
+  let new_commit = adapter_event(
+    1L,
+    next.epoch(),
+    @text_host.Commit(text="本"),
+  )
+  assert_true(
+    apply_host_text_event(
+      session, host, next, new_commit, adapter_test_measure, adapter_test_admit,
+    )
+    is Ok(Applied(_)),
+  )
+  assert_eq(session.snapshot().field().committed_document().text(), "日本")
+}
+
+///|
+test "the start of a UTF-16 preedit is a valid caret position" {
+  let (session, field) = adapter_test_session("")
+  let host = AdapterTestHost::new()
+  let binding = start_host_text(session, host, field.caret_rect().unwrap()).unwrap()
+  let event = adapter_event(
+    1L,
+    binding.epoch(),
+    @text_host.Preedit(text="😀に", cursor=0),
+  )
+  assert_true(
+    apply_host_text_event(
+      session, host, binding, event, adapter_test_measure, adapter_test_admit,
+    )
+    is Ok(Applied(_)),
+  )
+  let field = session.snapshot().field()
+  assert_true(field.is_composing())
+  assert_eq(field.document().text(), "😀に")
+  assert_eq(field.selection().head(), 0)
+  assert_eq(field.committed_document().text(), "")
+}
+
+///|
+test "a host publication error after a commit cannot allow a duplicate edit" {
+  let (session, field) = adapter_test_session("")
+  let host = AdapterTestHost::new()
+  let binding = start_host_text(session, host, field.caret_rect().unwrap()).unwrap()
+  let event = adapter_event(1L, binding.epoch(), @text_host.Commit(text="日"))
+  host.open.val = false
+  assert_true(
+    apply_host_text_event(
+      session, host, binding, event, adapter_test_measure, adapter_test_admit,
+    )
+    is Err(Host(_)),
+  )
+  assert_eq(session.snapshot().field().committed_document().text(), "日")
+  host.open.val = true
+  assert_true(
+    apply_host_text_event(
+      session, host, binding, event, adapter_test_measure, adapter_test_admit,
+    )
+    is Err(InvalidEvent),
+  )
+  assert_eq(session.snapshot().field().committed_document().text(), "日")
+  assert_eq(host.updates.length(), 1)
+}

@@ -15,3 +15,7 @@ description = "An independent MoonBit implementation of the GPUI programming mod
 options(
   "--moonbit-unstable-prebuild": "script/macos_text_prebuild.mbtx",
 )
+
+import {
+  "f4ah6o/moon-fuzz@0.1.0",
+}

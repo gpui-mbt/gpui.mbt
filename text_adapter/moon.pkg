@@ -8,3 +8,7 @@ import {
   "f4ah6o/gpui/text_layout",
   "f4ah6o/gpui/text_session",
 }
+
+import {
+  "f4ah6o/moon-fuzz" @fuzz,
+} for "wbtest"

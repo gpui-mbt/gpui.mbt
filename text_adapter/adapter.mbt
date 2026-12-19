@@ -12,7 +12,7 @@ pub(all) enum HostTextError {
   StaleEpoch
   /// An observation belongs to a different window.
   StaleWindow
-  /// A host value is outside the portable text contract.
+  /// A host value is invalid or is not newer than the last observation.
   InvalidEvent
 }
 
@@ -22,6 +22,7 @@ pub(all) enum HostTextError {
 pub struct HostTextSession {
   priv epoch : UInt64
   priv window : @platform.WindowId
+  priv mut last_sequence : Int64
 }
 
 ///|
@@ -63,7 +64,7 @@ pub fn[T : @text_host.TextInputHost] start_host_text(
     Err(failure) => return Err(Host(failure))
     Ok(value) => value
   }
-  let binding = { epoch, window, }
+  let binding = { epoch, window, last_sequence: 0L, }
   let field = snapshot.field()
   match
     host.update_text_input(
@@ -154,6 +155,14 @@ pub fn[T : @text_host.TextInputHost] apply_host_text_event(
   if event.epoch() != binding.epoch {
     return Err(StaleEpoch)
   }
+  let sequence = event.sequence()
+  if sequence <= binding.last_sequence {
+    return Err(InvalidEvent)
+  }
+  // Consume the transport observation before calling user providers or
+  // publishing back to the host. Even if publishing fails after a commit,
+  // a second delivery must not apply that edit again.
+  binding.last_sequence = sequence
   match event.kind() {
     @text_host.FocusLost => {
       ignore(host.end_text_input(binding.epoch))
