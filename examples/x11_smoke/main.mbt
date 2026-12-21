@@ -1,4 +1,11 @@
 ///|
+struct SubmittedFrame {
+  gen : Int32
+  width : Int32
+  height : Int32
+}
+
+///|
 fn[T] required(result : Result[T, @diagnostics.FrameworkError]) -> T {
   match result {
     Ok(value) => value
@@ -112,6 +119,9 @@ fn main {
   let mut scale = 1.0
   let mut dirty = true
   let mut waiting_for_frame = false
+  let mut next_gen = 0
+  let in_flight : Array[SubmittedFrame] = []
+  let mut in_flight_head = 0
   let mut frames = 0
   let mut ticks = 0
   let mut runtime_error : String? = None
@@ -120,6 +130,7 @@ fn main {
   let mut saw_resize = false
   let mut resized_width = 0
   let mut resized_height = 0
+  let mut resize_min_gen = 0
   let mut saw_post_resize_frame = false
   let mut saw_char_key = false
   let mut saw_escape = false
@@ -160,6 +171,7 @@ fn main {
                 saw_resize = true
                 resized_width = width
                 resized_height = height
+                resize_min_gen = next_gen + 1
               }
               println(
                 "GPUI_X11_SMOKE resized window=\{win_id} seq=\{event.sequence()} width=\{width} height=\{height}",
@@ -169,16 +181,27 @@ fn main {
             @platform.FrameCompleted => {
               waiting_for_frame = false
               frames += 1
-              if !saw_initial_frame {
+              let completed_frame = if in_flight_head < in_flight.length() {
+                let item = in_flight[in_flight_head]
+                in_flight_head += 1
+                item
+              } else {
+                { gen: 0, width, height, }
+              }
+              if !saw_initial_frame &&
+                completed_frame.gen > 0 &&
+                completed_frame.width == 480 &&
+                completed_frame.height == 280 {
                 saw_initial_frame = true
               }
               if saw_resize &&
-                width == resized_width &&
-                height == resized_height {
+                completed_frame.gen >= resize_min_gen &&
+                completed_frame.width == resized_width &&
+                completed_frame.height == resized_height {
                 saw_post_resize_frame = true
               }
               println(
-                "GPUI_X11_SMOKE frame window=\{win_id} seq=\{event.sequence()} completed=\{frames} width=\{width} height=\{height}",
+                "GPUI_X11_SMOKE frame window=\{win_id} seq=\{event.sequence()} completed=\{frames} gen=\{completed_frame.gen} width=\{completed_frame.width} height=\{completed_frame.height}",
               )
             }
             @platform.CloseRequested => {
@@ -225,12 +248,30 @@ fn main {
         }
     }
     if dirty && !waiting_for_frame && host.state() == @native.Running {
-      let scene = quad_scene(width, height, scale, accent_r, accent_g, accent_b)
+      let submitted_width = width
+      let submitted_height = height
+      let scene = quad_scene(
+        submitted_width, submitted_height, scale, accent_r, accent_g, accent_b,
+      )
       match host.present(window, scene) {
-        Ok(_) => dirty = false
+        Ok(_) => {
+          next_gen += 1
+          in_flight.push({
+            gen: next_gen,
+            width: submitted_width,
+            height: submitted_height,
+          })
+          dirty = false
+          println(
+            "GPUI_X11_SMOKE presented window=\{win_id} gen=\{next_gen} width=\{submitted_width} height=\{submitted_height}",
+          )
+        }
         Err(error) =>
           if error.code() is @diagnostics.Busy {
             waiting_for_frame = true
+            println(
+              "GPUI_X11_SMOKE busy window=\{win_id} width=\{submitted_width} height=\{submitted_height}",
+            )
           } else {
             runtime_error = Some(
               "\{error.operation()}: \{error.code().label()}",
@@ -248,9 +289,6 @@ fn main {
   println(
     "GPUI_X11_SMOKE exited window=\{win_id} frames=\{frames} pointer=\{saw_pointer} resize=\{saw_resize} post_resize_frame=\{saw_post_resize_frame} char_key=\{saw_char_key} escape=\{saw_escape}",
   )
-  if frames == 0 {
-    abort("no frame completed")
-  }
   if verify_mode {
     if !saw_initial_frame ||
       !saw_pointer ||
@@ -259,7 +297,7 @@ fn main {
       !saw_char_key ||
       !saw_escape {
       abort(
-        "x11_smoke --verify failed: missing required lifecycle step (initial_frame=\{saw_initial_frame}, pointer=\{saw_pointer}, resize=\{saw_resize}, post_resize_frame=\{saw_post_resize_frame}, char_key=\{saw_char_key}, escape=\{saw_escape})",
+        "verify mode incomplete: initial=\{saw_initial_frame} pointer=\{saw_pointer} resize=\{saw_resize} post_resize_frame=\{saw_post_resize_frame} char_key=\{saw_char_key} escape=\{saw_escape}",
       )
     }
   }
