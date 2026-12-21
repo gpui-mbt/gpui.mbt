@@ -1,0 +1,219 @@
+----
+import {
+  "moonbitlang/core/env",
+  "moonbitlang/x/fs",
+}
+----
+
+///|
+fn json_escape(raw : String) -> String {
+  let sb = StringBuilder()
+  sb.write_char('"')
+  for ch in raw {
+    match ch {
+      '"' => sb.write_string("\\\"")
+      '\\' => sb.write_string("\\\\")
+      '\n' => sb.write_string("\\n")
+      '\r' => sb.write_string("\\r")
+      '\t' => sb.write_string("\\t")
+      _ => sb.write_char(ch)
+    }
+  }
+  sb.write_char('"')
+  sb.to_string()
+}
+
+///|
+fn is_valid_status(status : String) -> Bool {
+  status == "PASS" ||
+  status == "FAIL" ||
+  status == "SKIP" ||
+  status == "NOT_RUN"
+}
+
+///|
+struct CheckEntry {
+  id : String
+  status : String
+  detail : String
+  evidence : String
+}
+
+///|
+fn render_evidence_json(
+  source_sha : String,
+  dirty : Bool,
+  os : String,
+  arch : String,
+  toolchain : String,
+  profile : String,
+  checks : Array[CheckEntry],
+) -> String {
+  let sb = StringBuilder()
+  sb.write_string("{\n")
+  sb.write_string("  \"schemaVersion\": 1,\n")
+  sb.write_string("  \"repository\": \"gpui-mbt/gpui.mbt\",\n")
+  sb.write_string("  \"sourceSha\": " + json_escape(source_sha) + ",\n")
+  sb.write_string(
+    "  \"dirty\": " + (if dirty { "true" } else { "false" }) + ",\n",
+  )
+  sb.write_string("  \"os\": " + json_escape(os) + ",\n")
+  sb.write_string("  \"arch\": " + json_escape(arch) + ",\n")
+  sb.write_string("  \"toolchain\": " + json_escape(toolchain) + ",\n")
+  sb.write_string("  \"profile\": " + json_escape(profile) + ",\n")
+  sb.write_string("  \"dependencies\": {},\n")
+  sb.write_string("  \"artifacts\": [],\n")
+  sb.write_string("  \"checks\": [\n")
+  for i = 0; i < checks.length(); i = i + 1 {
+    let c = checks[i]
+    if !is_valid_status(c.status) {
+      abort("invalid check status: " + c.status)
+    }
+    sb.write_string("    {\n")
+    sb.write_string("      \"id\": " + json_escape(c.id) + ",\n")
+    sb.write_string("      \"status\": " + json_escape(c.status) + ",\n")
+    sb.write_string("      \"detail\": " + json_escape(c.detail) + ",\n")
+    sb.write_string("      \"evidence\": " + json_escape(c.evidence) + "\n")
+    if i + 1 < checks.length() {
+      sb.write_string("    },\n")
+    } else {
+      sb.write_string("    }\n")
+    }
+  }
+  sb.write_string("  ],\n")
+  sb.write_string("  \"metrics\": {}\n")
+  sb.write_string("}\n")
+  sb.to_string()
+}
+
+///|
+fn run_self_test() -> Unit {
+  let sample = render_evidence_json(
+    "45b8e0c2acb4ee54b3dc458833dfa470b9e13132",
+    false,
+    "linux",
+    "x64",
+    "moon 0.1.20261207",
+    "portable-headless",
+    [
+      {
+        id: "gpui.window.lifecycle",
+        status: "PASS",
+        detail: "portable single/multi-window runtime and Busy coalescing",
+        evidence: "moon test --target native -p f4ah6o/gpui/app",
+      },
+      {
+        id: "gpui.scene.readback",
+        status: "NOT_RUN",
+        detail: "requires X11/EGL or Metal native display environment",
+        evidence: "",
+      },
+      {
+        id: "gpui.text.ime",
+        status: "PASS",
+        detail: "monotonic sequence/epoch adapter tests and 3000-iter deterministic fuzz",
+        evidence: "moon test --target native -p f4ah6o/gpui/text_adapter",
+      },
+    ],
+  )
+  if !sample.contains("\"schemaVersion\": 1") ||
+    !sample.contains("\"gpui.window.lifecycle\"") ||
+    !sample.contains("\"gpui.scene.readback\"") ||
+    !sample.contains("\"gpui.text.ime\"") {
+    abort("generated integration-evidence.json missing required fields")
+  }
+  println("INTEGRATION_EVIDENCE_SELF_TEST_PASS")
+}
+
+///|
+fn main {
+  let args = @env.args()
+  if args.length() >= 2 && args[1] == "--self-test" {
+    run_self_test()
+    return
+  }
+  let mut source_sha = "unknown"
+  let mut dirty = false
+  let mut os = "linux"
+  let mut arch = "x64"
+  let mut toolchain = "unknown"
+  let mut profile = "portable-headless"
+  let mut lifecycle_status = "NOT_RUN"
+  let mut readback_status = "NOT_RUN"
+  let mut ime_status = "NOT_RUN"
+  let mut output_path : String? = None
+
+  let mut i = 1
+  while i < args.length() {
+    match args[i] {
+      "--sha" => {
+        source_sha = args[i + 1]
+        i += 2
+      }
+      "--dirty" => {
+        dirty = true
+        i += 1
+      }
+      "--os" => {
+        os = args[i + 1]
+        i += 2
+      }
+      "--arch" => {
+        arch = args[i + 1]
+        i += 2
+      }
+      "--toolchain" => {
+        toolchain = args[i + 1]
+        i += 2
+      }
+      "--profile" => {
+        profile = args[i + 1]
+        i += 2
+      }
+      "--lifecycle" => {
+        lifecycle_status = args[i + 1]
+        i += 2
+      }
+      "--readback" => {
+        readback_status = args[i + 1]
+        i += 2
+      }
+      "--ime" => {
+        ime_status = args[i + 1]
+        i += 2
+      }
+      "--output" => {
+        output_path = Some(args[i + 1])
+        i += 2
+      }
+      other => abort("unknown argument: " + other)
+    }
+  }
+  let json = render_evidence_json(source_sha, dirty, os, arch, toolchain, profile, [
+    {
+      id: "gpui.window.lifecycle",
+      status: lifecycle_status,
+      detail: "window lifecycle, multi-window isolation, Busy coalescing, recovery",
+      evidence: "app + x11_smoke verifier",
+    },
+    {
+      id: "gpui.scene.readback",
+      status: readback_status,
+      detail: "scene v1 readback via present_and_capture",
+      evidence: "native backend readback",
+    },
+    {
+      id: "gpui.text.ime",
+      status: ime_status,
+      detail: "text_adapter monotonic sequence/epoch and IME composition contract",
+      evidence: "text_adapter + platform IME tests",
+    },
+  ])
+  match output_path {
+    Some(path) =>
+      @fs.write_string_to_file(path, json) catch {
+        _ => abort("failed to write " + path)
+      }
+    None => println(json)
+  }
+}

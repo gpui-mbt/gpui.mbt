@@ -10,6 +10,7 @@ import ctypes
 import json
 import platform
 import plistlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -40,9 +41,18 @@ fn main {
 '''
 
 
+def read_gpui_version() -> str:
+    text = (ROOT / "moon.mod").read_text(encoding="utf-8")
+    match = re.search(r'^\s*version\s*=\s*"([^"]+)"', text, re.MULTILINE)
+    if not match:
+        raise RuntimeError(f"could not parse version from {ROOT / 'moon.mod'}")
+    return match.group(1)
+
+
 def prepare_fixture(workspace: Path) -> Path:
     module = workspace / "consumer"
     module.mkdir()
+    gpui_version = read_gpui_version()
     (workspace / "moon.work").write_text(
         "members = " + json.dumps([str(ROOT), str(module)]) + "\n"
     )
@@ -55,7 +65,7 @@ def prepare_fixture(workspace: Path) -> Path:
     )
     (module / "moon.mod").write_text(
         'name = "test/macos_app_consumer"\nversion = "0.0.0"\n'
-        'import { "f4ah6o/gpui@0.9.0", }\n'
+        f'import {{ "f4ah6o/gpui@{gpui_version}", }}\n'
     )
     (module / "moon.pkg").write_text(
         'import { "f4ah6o/gpui/platform/macos_app", '

@@ -1,6 +1,37 @@
 # Platform boundary contract
 
-Portable packages (`primitives/`, `core/`, `layout/`, `scene/`, `element/`, `app/`, `capability/`, `mcp/`) must remain free of OS handles and FFI (`scripts/lint_invariants.mbtx`). Native backends live in `platform/*`, `ubuntu/`, `x11/`, and `windows/`.
+Portable packages (`primitives/`, `core/`, `layout/`, `scene/`, `element/`, `app/`, `capability/`, `mcp/`) must remain free of OS handles and FFI (`scripts/lint_invariants.mbtx`). Native backends live in `platform/*`, `ubuntu/`, `x11/`, `headless_egl/`, and `windows/`.
+
+## Runtime backpressure, multi-window, and recovery contract
+
+Portable event loops in `app/` (`run_window`, `run_windows`, `run_window_with_recovery`) treat `PlatformError::Busy` as non-fatal presentation backpressure rather than a fatal abort:
+
+- When `Backend::present` returns `Err(Busy)`, the window keeps its dirty state pending instead of tearing down the loop.
+- If the backend declares `Capability::FrameScheduling`, the window waits for `PlatformEvent::FrameCompleted(id)` before re-presenting.
+- If the backend does not declare `Capability::FrameScheduling`, the window retries on subsequent non-empty event batches or `WaitOutcome::TimedOut` ticks instead of deadlocking.
+- `app::run_window_with_recovery` separates `Busy` from `SurfaceLost` / `DeviceLost`: `Busy` never triggers surface recovery, and a closing window (`Closing` / `CloseRequested`) is never revived even if `SurfaceLost` or `DeviceLost` arrives during shutdown.
+- `app::run_windows` manages multiple independent windows (`WindowId`) on a shared `Backend` and `App`, isolating per-window dirty state, `Busy` backpressure, and close lifecycle so closing one window does not terminate other open windows.
+
+## Linux vs macOS native host capability matrix
+
+| Capability | `x11/` (Linux X11 + EGL/GLES2) | `headless_egl/` (Linux displayless EGL/GLES2) | `ubuntu/` (Linux GTK4/GL) | `platform/macos/` (macOS Metal + CoreText) |
+| --- | --- | --- | --- | --- |
+| Multi-window (`WindowId`) | Supported | Supported | Single/multi per host | Supported |
+| Visibility (`show`/`hide`/`set_title`) | Supported | Supported (offscreen state) | Supported | Supported |
+| `present_and_capture` (RGBA8 readback) | Supported | Supported | Backend-specific | Supported (feature level 6, drawable required) |
+| `StyledTextRun` measurement/render | Pango/Cairo (`platform/linux_text`) | Pango/Cairo (`platform/linux_text`) | Pango/Cairo (`platform/linux_text`) | CoreText (`platform/macos_text`) |
+| `Busy` / `FrameCompleted` backpressure | Handled in `app/` | Handled in `app/` | Handled in `app/` | Handled in `app/` |
+| Scene transport | Private flat records | Private flat records | Private flat records | Canonical schema-1 JSON (levels 4–6) |
+
+## Cross-repository integration evidence (`integration-evidence.json`)
+
+To coordinate verification across `gpui.mbt`, `node.mbt`, and `emoon`, `scripts/emit_integration_evidence.mbtx` emits a machine-readable `schemaVersion: 1` JSON report covering:
+
+- `gpui.window.lifecycle`: multi-window, visibility, close lifecycle, `Busy` backpressure, and recovery checks.
+- `gpui.scene.readback`: `present_and_capture` RGBA8 readback and scene feature level verification.
+- `gpui.text.ime`: monotonic host sequence ordering, `StaleWindow` / `StaleEpoch` rejection, and styled text measurement.
+
+Environments without native OS/GPU libraries record `NOT_RUN` rather than faking `PASS`.
 
 ## macOS Metal scene extensions
 

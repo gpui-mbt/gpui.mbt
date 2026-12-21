@@ -50,6 +50,7 @@ static NSWindow *make_window(int64_t token) {
                 styleMask:NSWindowStyleMaskTitled
                   backing:NSBackingStoreBuffered
                     defer:NO];
+  window.releasedWhenClosed = NO;
   GPView *view = [[GPView alloc] initWithFrame:NSMakeRect(0, 0, 360, 200)];
   GPWindow *delegate = [GPWindow new];
   delegate.token = token;
