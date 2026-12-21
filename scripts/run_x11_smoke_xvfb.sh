@@ -12,10 +12,7 @@ count_pgid_processes() {
   local pgid="$1"
   local out=""
   local rc=0
-  set +e
-  out="$(pgrep -c -g "$pgid" 2>&1)"
-  rc=$?
-  set -e
+  out="$(pgrep -c -g "$pgid" 2>&1)" || rc=$?
   if [ "$rc" -eq 0 ]; then
     if [[ "$out" =~ ^[0-9]+$ ]]; then
       printf '%s\n' "$out"
@@ -91,10 +88,8 @@ run_proc_self_test() {
   cases=$((cases + 1))
 
   # Case 3: Counting error (procps rc>=2) must fail and never return 0.
-  set +e
-  count_pgid_processes "not-a-valid-pgid" >/dev/null 2>&1
-  local rc3=$?
-  set -e
+  local rc3=0
+  count_pgid_processes "not-a-valid-pgid" >/dev/null 2>&1 || rc3=$?
   if [ "$rc3" -lt 2 ]; then
     echo "FAIL case 3 (count error): expected rc>=2, got rc=$rc3" >&2
     exit 1
@@ -286,10 +281,8 @@ if kill -0 "$SMOKE_PID" 2>/dev/null; then
   kill -KILL -"$SMOKE_PGID" 2>/dev/null || true
 fi
 
-set +e
-wait "$SMOKE_PID"
-EXIT_CODE=$?
-set -e
+EXIT_CODE=0
+wait "$SMOKE_PID" || EXIT_CODE=$?
 
 sleep 0.2
 LEFTOVER="$(count_pgid_processes "$SMOKE_PGID")"

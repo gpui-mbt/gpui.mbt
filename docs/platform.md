@@ -14,7 +14,24 @@ Portable event loops in `app/` (`run_window`, `run_windows`, `run_window_with_re
   - `RecoveryScope::Surface(window_id)` isolates `SurfaceLost` to the affected window so sibling windows continue receiving input and presenting frames.
   - `RecoveryScope::SharedDevice(live_window_ids)` coordinates `DeviceLost` across all live (non-closing, non-destroyed) windows on the shared backend, invoking device recreation and GPU image/texture re-upload once per attempt under the bounded backoff/deadline policy.
   - Closing or destroyed windows are never revived during automatic or explicit recovery (`restart_surface_recovery` / `restart_device_recovery`).
-- **Non-blocking host event-loop integration (e.g. `emoon`)**: construct `MultiWindowRecoveryRuntime::new(backend, windows)` and pump one bounded step per host tick via `runtime.step(backend, recover_fn, now_ms_fn, on_renderer_state=..., timeout_ms=0)`, interleaving host I/O between `PumpStep::Running` ticks until `PumpStep::Completed(outcome)`.
+- **Non-blocking host event-loop integration (e.g. `emoon`)**: construct `MultiWindowRecoveryRuntime::new(backend, windows)` and pump one bounded step per host tick via `runtime.step(backend, recover_fn, now_ms_fn, on_renderer_state=..., timeout_ms=0)`, interleaving host I/O between `PumpStep::Running` ticks until `PumpStep::Completed(outcome)`:
+
+```moonbit
+let runtime = @app.MultiWindowRecoveryRuntime::new(backend, windows)
+// Inside the host's external tick (e.g. emoon / libuv poll loop):
+match runtime.step(
+  backend,
+  recover_fn,
+  now_ms_fn,
+  on_renderer_state=on_state,
+  timeout_ms=0,
+) {
+  @app.PumpStep::Running => () // yield back to host I/O
+  @app.PumpStep::Completed(outcome) => handle_exit(outcome)
+}
+```
+
+- **Downstream provenance (`f4ah6o/gpui@0.10.10` vs. PR `#318` candidate)**: published `f4ah6o/gpui@0.10.10` does **not** yet include the PR `#318` additions (`MultiWindowRecoveryRuntime`, `PumpStep`, `RecoveryScope`, `run_windows_with_recovery`, `Busy` backpressure handling, X11 Xvfb smoke workflow, or strict artifact-backed evidence verification). Downstream consumers such as `emoon` should record both the `moon.mod.json` version and the tested source commit SHA until PR `#318` is merged and published.
 
 ## Linux vs macOS native host capability matrix
 
@@ -38,7 +55,7 @@ To coordinate verification across `gpui.mbt`, `node.mbt`, `nodecute`, and `emoon
   - `gpui.window.lifecycle`: multi-window, visibility, close lifecycle, `Busy` backpressure, and recovery checks.
   - `gpui.scene.readback`: `present_and_capture` RGBA8 readback and scene feature level verification.
   - `gpui.text.ime`: monotonic host sequence ordering, `StaleWindow` / `StaleEpoch` rejection, and styled text measurement.
-- Synthetic self-tests and manual runs without verified artifacts are rejected for `measured: true` `PASS`. Environments without native OS/GPU libraries record `NOT_RUN` rather than faking `PASS`.
+- Strict artifact-backed verification: `scripts/emit_integration_evidence.mbtx` separates output formatting from `verify_measured_check`. When `--measured` is set, every `PASS` check must reference at least one real, non-empty, hashed artifact inside `--artifact-root` (path traversal such as `../` is rejected) whose contents contain check-specific proof markers (`X11_SMOKE_VERIFIER_PASS` + `exit_code=0` + `leftover=0` or `MACOS_LIFECYCLE_PASS` for `gpui.window.lifecycle`; `READBACK_PASS` for `gpui.scene.readback`; `IME_VERIFIER_PASS` for `gpui.text.ime`). Synthetic self-tests, 0-byte files, and swapped logs are rejected, and checks without dedicated verification remain `NOT_RUN`.
 
 ## macOS Metal scene extensions
 

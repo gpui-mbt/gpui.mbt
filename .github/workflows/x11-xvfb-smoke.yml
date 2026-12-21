@@ -37,6 +37,7 @@ jobs:
           moon version --all
       - name: Run X11 verifier, evidence emitter, and process-group self-tests
         run: |
+          mkdir -p _build/x11-xvfb-smoke
           moon update
           moon run scripts/verify_x11_smoke.mbtx -- --self-test
           moon run scripts/emit_integration_evidence.mbtx -- --self-test
