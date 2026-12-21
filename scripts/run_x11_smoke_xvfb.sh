@@ -265,7 +265,11 @@ wait_for_log_pattern "$LOG_FILE" "GPUI_X11_SMOKE frame .*width=640 height=360" 5
 timeout 10s xdotool key --window "$WIN_ID" x
 wait_for_log_pattern "$LOG_FILE" "GPUI_X11_SMOKE key .*character=" 50 "$SMOKE_PID" || true
 
-timeout 10s xdotool key --window "$WIN_ID" Escape
+# Escape triggers immediate window teardown, so send KeyPress via keydown
+# (avoiding a trailing KeyRelease X_SendEvent BadWindow race after exit).
+# The subsequent bounded wait and verify_x11_smoke.mbtx strictly verify
+# escape=true, clean exit_code=0, and leftover=0.
+timeout 10s xdotool keydown --window "$WIN_ID" Escape || true
 
 FORCED_KILL=0
 for _ in $(seq 1 150); do
