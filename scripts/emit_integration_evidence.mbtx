@@ -1,9 +1,117 @@
 ----
 import {
   "moonbitlang/core/env",
+  "moonbitlang/core/json",
   "moonbitlang/x/fs",
 }
 ----
+
+///|
+fn rotr32(x : UInt, n : Int) -> UInt {
+  (x >> n) | (x << (32 - n))
+}
+
+///|
+fn sha256_bytes(data : Bytes) -> String {
+  let k : FixedArray[UInt] = [
+    0x428a2f98U, 0x71374491U, 0xb5c0fbcfU, 0xe9b5dba5U, 0x3956c25bU, 0x59f111f1U,
+    0x923f82a4U, 0xab1c5ed5U, 0xd807aa98U, 0x12835b01U, 0x243185beU, 0x550c7dc3U,
+    0x72be5d74U, 0x80deb1feU, 0x9bdc06a7U, 0xc19bf174U, 0xe49b69c1U, 0xefbe4786U,
+    0x0fc19dc6U, 0x240ca1ccU, 0x2de92c6fU, 0x4a7484aaU, 0x5cb0a9dcU, 0x76f988daU,
+    0x983e5152U, 0xa831c66dU, 0xb00327c8U, 0xbf597fc7U, 0xc6e00bf3U, 0xd5a79147U,
+    0x06ca6351U, 0x14292967U, 0x27b70a85U, 0x2e1b2138U, 0x4d2c6dfcU, 0x53380d13U,
+    0x650a7354U, 0x766a0abbU, 0x81c2c92eU, 0x92722c85U, 0xa2bfe8a1U, 0xa81a664bU,
+    0xc24b8b70U, 0xc76c51a3U, 0xd192e819U, 0xd6990624U, 0xf40e3585U, 0x106aa070U,
+    0x19a4c116U, 0x1e376c08U, 0x2748774cU, 0x34b0bcb5U, 0x391c0cb3U, 0x4ed8aa4aU,
+    0x5b9cca4fU, 0x682e6ff3U, 0x748f82eeU, 0x78a5636fU, 0x84c87814U, 0x8cc70208U,
+    0x90befffaU, 0xa4506cebU, 0xbef9a3f7U, 0xc67178f2U,
+  ]
+  let mut h0 = 0x6a09e667U
+  let mut h1 = 0xbb67ae85U
+  let mut h2 = 0x3c6ef372U
+  let mut h3 = 0xa54ff53aU
+  let mut h4 = 0x510e527fU
+  let mut h5 = 0x9b05688cU
+  let mut h6 = 0x1f83d9abU
+  let mut h7 = 0x5be0cd19U
+
+  let len = data.length()
+  let padded_len = ((len + 9 + 63) / 64) * 64
+  let buf : FixedArray[Byte] = FixedArray::make(padded_len, b'\x00')
+  for i = 0; i < len; i = i + 1 {
+    buf[i] = data[i]
+  }
+  buf[len] = b'\x80'
+  let bit_len : UInt64 = len.to_uint64() * 8UL
+  for i = 0; i < 8; i = i + 1 {
+    let shift = (7 - i) * 8
+    buf[padded_len - 8 + i] = ((bit_len >> shift) & 0xffUL).to_byte()
+  }
+
+  let w : FixedArray[UInt] = FixedArray::make(64, 0U)
+  let mut offset = 0
+  while offset < padded_len {
+    for i = 0; i < 16; i = i + 1 {
+      let b0 = buf[offset + i * 4].to_uint()
+      let b1 = buf[offset + i * 4 + 1].to_uint()
+      let b2 = buf[offset + i * 4 + 2].to_uint()
+      let b3 = buf[offset + i * 4 + 3].to_uint()
+      w[i] = (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
+    }
+    for i = 16; i < 64; i = i + 1 {
+      let s0 = rotr32(w[i - 15], 7) ^ rotr32(w[i - 15], 18) ^ (w[i - 15] >> 3)
+      let s1 = rotr32(w[i - 2], 17) ^ rotr32(w[i - 2], 19) ^ (w[i - 2] >> 10)
+      w[i] = w[i - 16] + s0 + w[i - 7] + s1
+    }
+    let mut a = h0
+    let mut b = h1
+    let mut c = h2
+    let mut d = h3
+    let mut e = h4
+    let mut f = h5
+    let mut g = h6
+    let mut h = h7
+    for i = 0; i < 64; i = i + 1 {
+      let s1 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25)
+      let ch = (e & f) ^ (e.lnot() & g)
+      let temp1 = h + s1 + ch + k[i] + w[i]
+      let s0 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22)
+      let maj = (a & b) ^ (a & c) ^ (b & c)
+      let temp2 = s0 + maj
+      h = g
+      g = f
+      f = e
+      e = d + temp1
+      d = c
+      c = b
+      b = a
+      a = temp1 + temp2
+    }
+    h0 = h0 + a
+    h1 = h1 + b
+    h2 = h2 + c
+    h3 = h3 + d
+    h4 = h4 + e
+    h5 = h5 + f
+    h6 = h6 + g
+    h7 = h7 + h
+    offset += 64
+  }
+
+  let hex_chars : FixedArray[Char] = [
+    '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e',
+    'f',
+  ]
+  let words : FixedArray[UInt] = [h0, h1, h2, h3, h4, h5, h6, h7]
+  let sb = StringBuilder()
+  for word in words {
+    for shift = 28; shift >= 0; shift = shift - 4 {
+      let nibble = ((word >> shift) & 0xfU).reinterpret_as_int()
+      sb.write_char(hex_chars[nibble])
+    }
+  }
+  sb.to_string()
+}
 
 ///|
 fn json_escape(raw : String) -> String {
@@ -24,11 +132,113 @@ fn json_escape(raw : String) -> String {
 }
 
 ///|
+fn is_lower_hex(value : String, expected_len : Int) -> Bool {
+  if value.length() != expected_len {
+    return false
+  }
+  for ch in value {
+    let ok = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')
+    if !ok {
+      return false
+    }
+  }
+  true
+}
+
+///|
 fn is_valid_status(status : String) -> Bool {
   status == "PASS" ||
   status == "FAIL" ||
   status == "SKIP" ||
   status == "NOT_RUN"
+}
+
+///|
+fn normalize_arch(raw : String) -> String {
+  if raw == "amd64" || raw == "x86_64" {
+    "x64"
+  } else if raw == "aarch64" {
+    "arm64"
+  } else {
+    raw
+  }
+}
+
+///|
+fn basename_of(path : String) -> String {
+  let parts : Array[String] = []
+  for part in path.split("/") {
+    parts.push(part.to_owned())
+  }
+  if parts.length() == 0 {
+    path
+  } else {
+    parts[parts.length() - 1]
+  }
+}
+
+///|
+fn trim_ascii(raw : String) -> String {
+  raw.trim(chars=" \t\r\n").to_owned()
+}
+
+///|
+fn read_git_head_sha() -> String? {
+  let head_raw = @fs.read_file_to_string(".git/HEAD") catch { _ => return None }
+  let head = trim_ascii(head_raw)
+  if is_lower_hex(head, 40) {
+    return Some(head)
+  }
+  match head.strip_prefix("ref:") {
+    Some(ref_view) => {
+      let ref_name = trim_ascii(ref_view.to_owned())
+      let ref_raw = @fs.read_file_to_string(".git/" + ref_name) catch {
+        _ => return None
+      }
+      let sha = trim_ascii(ref_raw)
+      if is_lower_hex(sha, 40) {
+        Some(sha)
+      } else {
+        None
+      }
+    }
+    None => None
+  }
+}
+
+///|
+fn read_gpui_mod_version() -> String? {
+  let raw = @fs.read_file_to_string("moon.mod") catch { _ => return None }
+  for line_view in raw.split("\n") {
+    let line = trim_ascii(line_view.to_owned())
+    match line.strip_prefix("version = \"") {
+      Some(rest) =>
+        match rest.strip_suffix("\"") {
+          Some(ver) => {
+            let v = trim_ascii(ver.to_owned())
+            if v.length() > 0 {
+              return Some(v)
+            }
+          }
+          None => ()
+        }
+      None => ()
+    }
+  }
+  None
+}
+
+///|
+struct KeyVal {
+  key : String
+  val : String
+}
+
+///|
+struct ArtifactEntry {
+  name : String
+  sha256 : String
+  bytes : Int
 }
 
 ///|
@@ -40,15 +250,146 @@ struct CheckEntry {
 }
 
 ///|
+fn parse_kv(raw : String) -> Result[KeyVal, String] {
+  match raw.find("=") {
+    None => Err("expected key=value, got: " + raw)
+    Some(idx) => {
+      let key = trim_ascii(raw[0:idx].to_owned())
+      let val = trim_ascii(raw[idx + 1:].to_owned())
+      if key.length() == 0 || val.length() == 0 {
+        Err("empty key or value in: " + raw)
+      } else {
+        Ok({ key, val, })
+      }
+    }
+  }
+}
+
+///|
+fn describe_artifact(
+  path : String,
+  explicit_name : String?,
+) -> Result[ArtifactEntry, String] {
+  let bytes = @fs.read_file_to_bytes(path) catch {
+    _ => return Err("failed to read artifact file: " + path)
+  }
+  let name = match explicit_name {
+    Some(n) if n.length() > 0 => n
+    _ => basename_of(path)
+  }
+  if name.length() == 0 {
+    return Err("artifact name must be non-empty")
+  }
+  Ok({ name, sha256: sha256_bytes(bytes), bytes: bytes.length(), })
+}
+
+///|
+fn render_kv_object(entries : Array[KeyVal], indent : String) -> String {
+  if entries.length() == 0 {
+    return "{}"
+  }
+  let sb = StringBuilder()
+  sb.write_string("{\n")
+  for i = 0; i < entries.length(); i = i + 1 {
+    let kv = entries[i]
+    sb.write_string(
+      indent + "  " + json_escape(kv.key) + ": " + json_escape(kv.val),
+    )
+    if i + 1 < entries.length() {
+      sb.write_string(",\n")
+    } else {
+      sb.write_string("\n")
+    }
+  }
+  sb.write_string(indent + "}")
+  sb.to_string()
+}
+
+///|
 fn render_evidence_json(
   source_sha : String,
   dirty : Bool,
+  diff_digest : String?,
+  measured : Bool,
   os : String,
   arch : String,
-  toolchain : String,
+  toolchain : Array[KeyVal],
   profile : String,
+  dependencies : Array[KeyVal],
+  artifacts : Array[ArtifactEntry],
   checks : Array[CheckEntry],
-) -> String {
+) -> Result[String, String] {
+  if !is_lower_hex(source_sha, 40) {
+    return Err(
+      "sourceSha must be a 40-char lowercase hex git SHA, got: " + source_sha,
+    )
+  }
+  if os != "linux" && os != "darwin" {
+    return Err("os must be linux or darwin, got: " + os)
+  }
+  let norm_arch = normalize_arch(arch)
+  if norm_arch != "x64" && norm_arch != "arm64" {
+    return Err("arch must be x64 or arm64, got: " + arch)
+  }
+  if trim_ascii(profile).length() == 0 {
+    return Err("profile must be a non-empty string")
+  }
+  if dirty {
+    match diff_digest {
+      Some(digest) if is_lower_hex(digest, 64) => ()
+      _ =>
+        return Err(
+          "dirty=true requires a 64-char lowercase sha256 diffDigest (--diff-file or --diff-digest)",
+        )
+    }
+  }
+  for kv in toolchain {
+    if trim_ascii(kv.key).length() == 0 || trim_ascii(kv.val).length() == 0 {
+      return Err("toolchain entries must have non-empty key and version")
+    }
+  }
+  let seen_artifacts : Map[String, Bool] = Map([])
+  for a in artifacts {
+    if a.name.length() == 0 || !is_lower_hex(a.sha256, 64) || a.bytes < 0 {
+      return Err("invalid artifact entry: " + a.name)
+    }
+    if seen_artifacts.contains(a.name) {
+      return Err("duplicate artifact name: " + a.name)
+    }
+    seen_artifacts.set(a.name, true)
+  }
+  let mut has_pass = false
+  let seen_checks : Map[String, Bool] = Map([])
+  for c in checks {
+    if !is_valid_status(c.status) {
+      return Err("invalid check status: " + c.status)
+    }
+    if seen_checks.contains(c.id) {
+      return Err("duplicate check id: " + c.id)
+    }
+    seen_checks.set(c.id, true)
+    if c.status == "PASS" {
+      has_pass = true
+      if measured && trim_ascii(c.evidence).length() == 0 {
+        return Err(
+          "measured PASS check '" + c.id + "' requires non-empty evidence",
+        )
+      }
+    }
+  }
+  if measured && has_pass {
+    if artifacts.length() == 0 {
+      return Err(
+        "refusing to emit measured=true PASS without real hashed artifacts (--artifact)",
+      )
+    }
+    if toolchain.length() == 0 {
+      return Err(
+        "refusing to emit measured=true PASS without toolchain metadata (--toolchain-kv)",
+      )
+    }
+  }
+
   let sb = StringBuilder()
   sb.write_string("{\n")
   sb.write_string("  \"schemaVersion\": 1,\n")
@@ -57,18 +398,47 @@ fn render_evidence_json(
   sb.write_string(
     "  \"dirty\": " + (if dirty { "true" } else { "false" }) + ",\n",
   )
+  if dirty {
+    match diff_digest {
+      Some(digest) =>
+        sb.write_string("  \"diffDigest\": " + json_escape(digest) + ",\n")
+      None => ()
+    }
+  }
+  sb.write_string(
+    "  \"measured\": " + (if measured { "true" } else { "false" }) + ",\n",
+  )
   sb.write_string("  \"os\": " + json_escape(os) + ",\n")
-  sb.write_string("  \"arch\": " + json_escape(arch) + ",\n")
-  sb.write_string("  \"toolchain\": " + json_escape(toolchain) + ",\n")
+  sb.write_string("  \"arch\": " + json_escape(norm_arch) + ",\n")
+  sb.write_string(
+    "  \"toolchain\": " + render_kv_object(toolchain, "  ") + ",\n",
+  )
   sb.write_string("  \"profile\": " + json_escape(profile) + ",\n")
-  sb.write_string("  \"dependencies\": {},\n")
-  sb.write_string("  \"artifacts\": [],\n")
+  sb.write_string(
+    "  \"dependencies\": " + render_kv_object(dependencies, "  ") + ",\n",
+  )
+  sb.write_string("  \"artifacts\": [")
+  if artifacts.length() > 0 {
+    sb.write_string("\n")
+    for i = 0; i < artifacts.length(); i = i + 1 {
+      let a = artifacts[i]
+      sb.write_string("    {\n")
+      sb.write_string("      \"name\": " + json_escape(a.name) + ",\n")
+      sb.write_string("      \"sha256\": " + json_escape(a.sha256) + ",\n")
+      sb.write_string("      \"bytes\": " + a.bytes.to_string() + "\n")
+      if i + 1 < artifacts.length() {
+        sb.write_string("    },\n")
+      } else {
+        sb.write_string("    }\n")
+      }
+    }
+    sb.write_string("  ],\n")
+  } else {
+    sb.write_string("],\n")
+  }
   sb.write_string("  \"checks\": [\n")
   for i = 0; i < checks.length(); i = i + 1 {
     let c = checks[i]
-    if !is_valid_status(c.status) {
-      abort("invalid check status: " + c.status)
-    }
     sb.write_string("    {\n")
     sb.write_string("      \"id\": " + json_escape(c.id) + ",\n")
     sb.write_string("      \"status\": " + json_escape(c.status) + ",\n")
@@ -83,46 +453,331 @@ fn render_evidence_json(
   sb.write_string("  ],\n")
   sb.write_string("  \"metrics\": {}\n")
   sb.write_string("}\n")
-  sb.to_string()
+  let rendered = sb.to_string()
+  match validate_rendered_json(rendered) {
+    Ok(_) => Ok(rendered)
+    Err(err) => Err("JSON self-validation failed: " + err)
+  }
+}
+
+///|
+fn validate_rendered_json(raw : String) -> Result[Unit, String] {
+  let parsed = @json.parse(raw) catch {
+    _ => return Err("failed to parse emitted JSON")
+  }
+  let obj = match parsed {
+    Object(map) => map
+    _ => return Err("top-level JSON must be an object")
+  }
+  match obj.get("schemaVersion") {
+    Some(Number(n, ..)) if n == 1.0 => ()
+    _ => return Err("schemaVersion must be 1")
+  }
+  match obj.get("repository") {
+    Some(String("gpui-mbt/gpui.mbt")) => ()
+    _ => return Err("repository must be gpui-mbt/gpui.mbt")
+  }
+  match obj.get("sourceSha") {
+    Some(String(sha)) if is_lower_hex(sha, 40) => ()
+    _ => return Err("sourceSha must be 40-char lowercase hex")
+  }
+  let is_dirty = match obj.get("dirty") {
+    Some(True) => true
+    Some(False) => false
+    _ => return Err("dirty must be boolean")
+  }
+  if is_dirty {
+    match obj.get("diffDigest") {
+      Some(String(d)) if is_lower_hex(d, 64) => ()
+      _ => return Err("dirty document must include 64-char sha256 diffDigest")
+    }
+  }
+  match obj.get("measured") {
+    Some(True) | Some(False) => ()
+    _ => return Err("measured must be an explicit boolean")
+  }
+  match obj.get("os") {
+    Some(String("linux")) | Some(String("darwin")) => ()
+    _ => return Err("os must be linux or darwin")
+  }
+  match obj.get("arch") {
+    Some(String("x64")) | Some(String("arm64")) => ()
+    _ => return Err("arch must be x64 or arm64")
+  }
+  match obj.get("toolchain") {
+    Some(Object(tc)) =>
+      for _k, v in tc {
+        match v {
+          String(s) if trim_ascii(s).length() > 0 => ()
+          _ => return Err("toolchain values must be non-empty strings")
+        }
+      }
+    _ => return Err("toolchain must be a JSON object")
+  }
+  match obj.get("profile") {
+    Some(String(p)) if trim_ascii(p).length() > 0 => ()
+    _ => return Err("profile must be a non-empty string")
+  }
+  match obj.get("dependencies") {
+    Some(Object(_)) => ()
+    _ => return Err("dependencies must be a JSON object")
+  }
+  match obj.get("artifacts") {
+    Some(Array(items)) =>
+      for item in items {
+        match item {
+          Object(a) => {
+            match a.get("name") {
+              Some(String(n)) if n.length() > 0 => ()
+              _ => return Err("artifact.name must be non-empty string")
+            }
+            match a.get("sha256") {
+              Some(String(h)) if is_lower_hex(h, 64) => ()
+              _ => return Err("artifact.sha256 must be 64-char hex")
+            }
+            match a.get("bytes") {
+              Some(Number(n, ..)) if n >= 0.0 => ()
+              _ => return Err("artifact.bytes must be non-negative number")
+            }
+          }
+          _ => return Err("artifact item must be object")
+        }
+      }
+    _ => return Err("artifacts must be an array")
+  }
+  match obj.get("checks") {
+    Some(Array(checks)) => {
+      if checks.length() != 3 {
+        return Err("expected 3 gpui.mbt checks")
+      }
+      for c in checks {
+        match c {
+          Object(cm) => {
+            match cm.get("id") {
+              Some(String(id)) if id.length() > 0 => ()
+              _ => return Err("check.id must be non-empty string")
+            }
+            match cm.get("status") {
+              Some(String(s)) if is_valid_status(s) => ()
+              _ => return Err("check.status invalid")
+            }
+            match cm.get("detail") {
+              Some(String(_)) => ()
+              _ => return Err("check.detail must be string")
+            }
+            match cm.get("evidence") {
+              Some(String(_)) => ()
+              _ => return Err("check.evidence must be string")
+            }
+          }
+          _ => return Err("check item must be object")
+        }
+      }
+    }
+    _ => return Err("checks must be an array")
+  }
+  match obj.get("metrics") {
+    Some(Object(_)) => ()
+    _ => return Err("metrics must be a JSON object")
+  }
+  Ok(())
 }
 
 ///|
 fn run_self_test() -> Unit {
-  let sample = render_evidence_json(
-    "45b8e0c2acb4ee54b3dc458833dfa470b9e13132",
-    false,
-    "linux",
-    "x64",
-    "moon 0.1.20261207",
-    "portable-headless",
-    [
-      {
-        id: "gpui.window.lifecycle",
-        status: "PASS",
-        detail: "portable single/multi-window runtime and Busy coalescing",
-        evidence: "moon test --target native -p f4ah6o/gpui/app",
-      },
-      {
-        id: "gpui.scene.readback",
-        status: "NOT_RUN",
-        detail: "requires X11/EGL or Metal native display environment",
-        evidence: "",
-      },
-      {
-        id: "gpui.text.ime",
-        status: "PASS",
-        detail: "monotonic sequence/epoch adapter tests and 3000-iter deterministic fuzz",
-        evidence: "moon test --target native -p f4ah6o/gpui/text_adapter",
-      },
-    ],
-  )
-  if !sample.contains("\"schemaVersion\": 1") ||
-    !sample.contains("\"gpui.window.lifecycle\"") ||
-    !sample.contains("\"gpui.scene.readback\"") ||
-    !sample.contains("\"gpui.text.ime\"") {
-    abort("generated integration-evidence.json missing required fields")
+  let mut passed = 0
+  // Case 1: NIST SHA-256 test vectors (empty and "abc")
+  let empty_hash = sha256_bytes(b"")
+  if empty_hash !=
+    "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855" {
+    abort("sha256('') mismatch: " + empty_hash)
   }
-  println("INTEGRATION_EVIDENCE_SELF_TEST_PASS")
+  let abc_hash = sha256_bytes(b"abc")
+  if abc_hash !=
+    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" {
+    abort("sha256('abc') mismatch: " + abc_hash)
+  }
+  passed += 1
+
+  let sha = "45b8e0c2acb4ee54b3dc458833dfa470b9e13132"
+  let tc : Array[KeyVal] = [{ key: "moon", val: "0.1.20261207" }]
+  let deps : Array[KeyVal] = [{ key: "f4ah6o/gpui", val: "0.10.10" }]
+  let unmeasured_checks : Array[CheckEntry] = [
+    {
+      id: "gpui.window.lifecycle",
+      status: "NOT_RUN",
+      detail: "self-test fixture (unmeasured)",
+      evidence: "",
+    },
+    {
+      id: "gpui.scene.readback",
+      status: "NOT_RUN",
+      detail: "self-test fixture (unmeasured)",
+      evidence: "",
+    },
+    {
+      id: "gpui.text.ime",
+      status: "NOT_RUN",
+      detail: "self-test fixture (unmeasured)",
+      evidence: "",
+    },
+  ]
+
+  // Case 2: Valid unmeasured document with amd64 -> x64 normalization
+  match
+    render_evidence_json(
+      sha,
+      false,
+      None,
+      false,
+      "linux",
+      "amd64",
+      tc,
+      "portable-headless",
+      deps,
+      [],
+      unmeasured_checks,
+    ) {
+    Ok(doc) => {
+      if !doc.contains("\"arch\": \"x64\"") ||
+        !doc.contains("\"measured\": false") {
+        abort("expected normalized arch=x64 and measured=false")
+      }
+      passed += 1
+    }
+    Err(err) => abort("case 2 failed: " + err)
+  }
+
+  // Case 3: Reject invalid sourceSha ("unknown")
+  match
+    render_evidence_json(
+      "unknown",
+      false,
+      None,
+      false,
+      "linux",
+      "x64",
+      tc,
+      "portable-headless",
+      deps,
+      [],
+      unmeasured_checks,
+    ) {
+    Err(_) => passed += 1
+    Ok(_) => abort("case 3 should reject sourceSha=unknown")
+  }
+
+  // Case 4: Reject dirty=true without diffDigest
+  match
+    render_evidence_json(
+      sha,
+      true,
+      None,
+      false,
+      "linux",
+      "x64",
+      tc,
+      "portable-headless",
+      deps,
+      [],
+      unmeasured_checks,
+    ) {
+    Err(_) => passed += 1
+    Ok(_) => abort("case 4 should reject dirty=true without diffDigest")
+  }
+
+  // Case 5: Accept dirty=true with 64-char sha256 diffDigest
+  match
+    render_evidence_json(
+      sha,
+      true,
+      Some(abc_hash),
+      false,
+      "linux",
+      "x64",
+      tc,
+      "portable-headless",
+      deps,
+      [],
+      unmeasured_checks,
+    ) {
+    Ok(doc) => {
+      if !doc.contains("\"diffDigest\": \"" + abc_hash + "\"") {
+        abort("case 5 missing diffDigest")
+      }
+      passed += 1
+    }
+    Err(err) => abort("case 5 failed: " + err)
+  }
+
+  // Case 6: Reject measured=true PASS without real hashed artifacts
+  let pass_checks : Array[CheckEntry] = [
+    {
+      id: "gpui.window.lifecycle",
+      status: "PASS",
+      detail: "x11 smoke",
+      evidence: "x11-smoke.log",
+    },
+    {
+      id: "gpui.scene.readback",
+      status: "NOT_RUN",
+      detail: "not run",
+      evidence: "",
+    },
+    {
+      id: "gpui.text.ime",
+      status: "NOT_RUN",
+      detail: "not run",
+      evidence: "",
+    },
+  ]
+  match
+    render_evidence_json(
+      sha,
+      false,
+      None,
+      true,
+      "linux",
+      "x64",
+      tc,
+      "x11-egl",
+      deps,
+      [],
+      pass_checks,
+    ) {
+    Err(_) => passed += 1
+    Ok(_) => abort("case 6 should reject measured=true PASS without artifacts")
+  }
+
+  // Case 7: Accept measured=true PASS with real artifact + toolchain
+  let fake_art : Array[ArtifactEntry] = [
+    { name: "x11-smoke.log", sha256: abc_hash, bytes: 3 },
+  ]
+  match
+    render_evidence_json(
+      sha,
+      false,
+      None,
+      true,
+      "linux",
+      "x64",
+      tc,
+      "x11-egl",
+      deps,
+      fake_art,
+      pass_checks,
+    ) {
+    Ok(doc) => {
+      if !doc.contains("\"measured\": true") ||
+        !doc.contains("\"sha256\": \"" + abc_hash + "\"") {
+        abort("case 7 missing expected measured/artifact fields")
+      }
+      passed += 1
+    }
+    Err(err) => abort("case 7 failed: " + err)
+  }
+
+  println("INTEGRATION_EVIDENCE_SELF_TEST_PASS cases=" + passed.to_string())
 }
 
 ///|
@@ -132,26 +787,55 @@ fn main {
     run_self_test()
     return
   }
-  let mut source_sha = "unknown"
+  let mut source_sha : String? = None
   let mut dirty = false
+  let mut diff_digest : String? = None
+  let mut measured = false
   let mut os = "linux"
   let mut arch = "x64"
-  let mut toolchain = "unknown"
-  let mut profile = "portable-headless"
+  let toolchain : Array[KeyVal] = []
+  let dependencies : Array[KeyVal] = []
+  let artifacts : Array[ArtifactEntry] = []
+  let mut profile = ""
   let mut lifecycle_status = "NOT_RUN"
+  let mut lifecycle_detail = "window lifecycle, multi-window isolation, Busy coalescing, recovery"
+  let mut lifecycle_evidence = ""
   let mut readback_status = "NOT_RUN"
+  let mut readback_detail = "present_and_capture RGBA8 readback"
+  let mut readback_evidence = ""
   let mut ime_status = "NOT_RUN"
+  let mut ime_detail = "monotonic sequence/epoch adapter and IME input"
+  let mut ime_evidence = ""
   let mut output_path : String? = None
 
   let mut i = 1
   while i < args.length() {
     match args[i] {
       "--sha" => {
-        source_sha = args[i + 1]
+        source_sha = Some(args[i + 1])
         i += 2
       }
       "--dirty" => {
         dirty = true
+        i += 1
+      }
+      "--diff-digest" => {
+        diff_digest = Some(args[i + 1])
+        i += 2
+      }
+      "--diff-file" => {
+        let bytes = @fs.read_file_to_bytes(args[i + 1]) catch {
+          _ => abort("failed to read --diff-file: " + args[i + 1])
+        }
+        diff_digest = Some(sha256_bytes(bytes))
+        i += 2
+      }
+      "--measured" => {
+        measured = true
+        i += 1
+      }
+      "--unmeasured" => {
+        measured = false
         i += 1
       }
       "--os" => {
@@ -162,8 +846,36 @@ fn main {
         arch = args[i + 1]
         i += 2
       }
-      "--toolchain" => {
-        toolchain = args[i + 1]
+      "--toolchain-kv" => {
+        match parse_kv(args[i + 1]) {
+          Ok(kv) => toolchain.push(kv)
+          Err(err) => abort(err)
+        }
+        i += 2
+      }
+      "--dep-kv" => {
+        match parse_kv(args[i + 1]) {
+          Ok(kv) => dependencies.push(kv)
+          Err(err) => abort(err)
+        }
+        i += 2
+      }
+      "--artifact" => {
+        match describe_artifact(args[i + 1], None) {
+          Ok(entry) => artifacts.push(entry)
+          Err(err) => abort(err)
+        }
+        i += 2
+      }
+      "--artifact-as" => {
+        match parse_kv(args[i + 1]) {
+          Ok(kv) =>
+            match describe_artifact(kv.val, Some(kv.key)) {
+              Ok(entry) => artifacts.push(entry)
+              Err(err) => abort(err)
+            }
+          Err(err) => abort(err)
+        }
         i += 2
       }
       "--profile" => {
@@ -174,12 +886,36 @@ fn main {
         lifecycle_status = args[i + 1]
         i += 2
       }
+      "--lifecycle-detail" => {
+        lifecycle_detail = args[i + 1]
+        i += 2
+      }
+      "--lifecycle-evidence" => {
+        lifecycle_evidence = args[i + 1]
+        i += 2
+      }
       "--readback" => {
         readback_status = args[i + 1]
         i += 2
       }
+      "--readback-detail" => {
+        readback_detail = args[i + 1]
+        i += 2
+      }
+      "--readback-evidence" => {
+        readback_evidence = args[i + 1]
+        i += 2
+      }
       "--ime" => {
         ime_status = args[i + 1]
+        i += 2
+      }
+      "--ime-detail" => {
+        ime_detail = args[i + 1]
+        i += 2
+      }
+      "--ime-evidence" => {
+        ime_evidence = args[i + 1]
         i += 2
       }
       "--output" => {
@@ -189,30 +925,69 @@ fn main {
       other => abort("unknown argument: " + other)
     }
   }
-  let json = render_evidence_json(source_sha, dirty, os, arch, toolchain, profile, [
-    {
-      id: "gpui.window.lifecycle",
-      status: lifecycle_status,
-      detail: "window lifecycle, multi-window isolation, Busy coalescing, recovery",
-      evidence: "app + x11_smoke verifier",
-    },
-    {
-      id: "gpui.scene.readback",
-      status: readback_status,
-      detail: "scene v1 readback via present_and_capture",
-      evidence: "native backend readback",
-    },
-    {
-      id: "gpui.text.ime",
-      status: ime_status,
-      detail: "text_adapter monotonic sequence/epoch and IME composition contract",
-      evidence: "text_adapter + platform IME tests",
-    },
-  ])
+
+  let resolved_sha = match source_sha {
+    Some(s) => s
+    None =>
+      match read_git_head_sha() {
+        Some(s) => s
+        None =>
+          abort(
+            "could not determine 40-char git sourceSha from .git/HEAD; pass --sha <40-hex>",
+          )
+      }
+  }
+  if dependencies.length() == 0 {
+    match read_gpui_mod_version() {
+      Some(ver) => dependencies.push({ key: "f4ah6o/gpui", val: ver })
+      None => ()
+    }
+  }
+  if profile.length() == 0 {
+    abort("missing required --profile <non-empty-profile>")
+  }
+
+  let json = match
+    render_evidence_json(
+      resolved_sha,
+      dirty,
+      diff_digest,
+      measured,
+      os,
+      arch,
+      toolchain,
+      profile,
+      dependencies,
+      artifacts,
+      [
+        {
+          id: "gpui.window.lifecycle",
+          status: lifecycle_status,
+          detail: lifecycle_detail,
+          evidence: lifecycle_evidence,
+        },
+        {
+          id: "gpui.scene.readback",
+          status: readback_status,
+          detail: readback_detail,
+          evidence: readback_evidence,
+        },
+        {
+          id: "gpui.text.ime",
+          status: ime_status,
+          detail: ime_detail,
+          evidence: ime_evidence,
+        },
+      ],
+    ) {
+    Ok(doc) => doc
+    Err(err) => abort(err)
+  }
+
   match output_path {
     Some(path) =>
       @fs.write_string_to_file(path, json) catch {
-        _ => abort("failed to write " + path)
+        _ => abort("failed to write evidence file: " + path)
       }
     None => println(json)
   }
