@@ -575,3 +575,182 @@ test "MultiWindowRecoveryRuntime does not count Busy as failure and does not spi
   assert_eq(backend.present_count_for(win_b), 1)
   assert_eq(runtime.ticks(), 4)
 }
+
+///|
+test "MultiWindowRecoveryRuntime external step(timeout_ms=0) mixes Busy, SurfaceLost, DeviceLost, close-during-recovery, deadline expiry, and delayed FrameCompleted" {
+  let backend = @testing.ScriptedBackend::new(120.0, 80.0, 1.0).unwrap()
+  let win_a = backend.window()
+  let win_b = backend.add_window(240.0, 160.0, 2.0).unwrap()
+  let view_a = KeyCaptureView::new()
+  view_a.repaint_on_event = true
+  let view_b = KeyCaptureView::new()
+  view_b.repaint_on_event = true
+  let config = @app.RecoveryConfig::new([50UL, 100UL], 120UL).unwrap()
+  let runtime = @app.MultiWindowRecoveryRuntime::new(
+    backend,
+    [(win_a, view_a), (win_b, view_b)],
+    config~,
+  ).unwrap()
+
+  // Window A hits Busy (non-fatal backpressure), then SurfaceLost.
+  backend
+  .fail_next_present_for(
+    win_a,
+    recovery_test_error(@diagnostics.Busy, "present"),
+  )
+  .unwrap()
+  backend
+  .fail_next_present_for(
+    win_a,
+    recovery_test_error(@diagnostics.SurfaceLost, "present"),
+  )
+  .unwrap()
+  ignore(backend.enqueue_for(win_a, @platform.FrameCompleted, 1.0).unwrap())
+  let key_b = @primitives.KeyPressed(
+    key=@primitives.Character("q"),
+    modifiers=@primitives.Modifiers::none(),
+    repeat=false,
+  )
+  ignore(backend.enqueue_for(win_b, @platform.Input(key_b), 2.0).unwrap())
+
+  let now = Ref(0UL)
+  let clock = fn() { now.val }
+  let surface_recover_calls = Ref(0)
+  let device_recover_calls = Ref(0)
+  let reuploaded_images = Ref(0)
+  let win_a_closed = Ref(false)
+  let recreate_win_a_after_close = Ref(0)
+  let allow_device_recover = Ref(false)
+  let recover_cb = fn(scope : @app.RecoveryScope) {
+    match scope {
+      @app.Surface(id) => {
+        surface_recover_calls.val += 1
+        if win_a_closed.val && id == win_a {
+          recreate_win_a_after_close.val += 1
+        }
+        Ok(())
+      }
+      @app.SharedDevice(ids) => {
+        device_recover_calls.val += 1
+        for id in ids {
+          if win_a_closed.val && id == win_a {
+            recreate_win_a_after_close.val += 1
+          }
+        }
+        if allow_device_recover.val {
+          reuploaded_images.val += ids.length()
+          Ok(())
+        } else {
+          Err(recovery_test_error(@diagnostics.DeviceLost, "recreate_device"))
+        }
+      }
+    }
+  }
+
+  // Tick 1: Window A gets Busy (not counted as recovery failure), Window B presents.
+  assert_true(
+    runtime.step(backend, recover_cb, clock, timeout_ms=0).unwrap()
+    is @app.Running,
+  )
+  assert_eq(surface_recover_calls.val, 0)
+  assert_eq(runtime.surface_attempts(win_a), Some(0))
+  assert_eq(backend.present_count_for(win_b), 1)
+
+  // Tick 2: Window A enters SurfaceLost backoff (50ms); Window B handles input and repaints.
+  assert_true(
+    runtime.step(backend, recover_cb, clock, timeout_ms=0).unwrap()
+    is @app.Running,
+  )
+  assert_true(runtime.window_state(win_a) == Some(@app.Recovering))
+  assert_true(runtime.window_state(win_b) == Some(@app.Ready))
+  assert_eq(view_b.chars, ["q"])
+
+  // Tick 3: Still inside backoff window (now=20 < 50): 0 wasted retry attempts, Window B still presents.
+  now.val = 20UL
+  assert_true(
+    runtime.step(backend, recover_cb, clock, timeout_ms=0).unwrap()
+    is @app.Running,
+  )
+  assert_eq(surface_recover_calls.val, 0)
+  assert_true(backend.present_count_for(win_b) >= 2)
+
+  // Tick 4: Backoff elapsed (now=60 >= 50): Window A recovers surface and presents.
+  now.val = 60UL
+  assert_true(
+    runtime.step(backend, recover_cb, clock, timeout_ms=0).unwrap()
+    is @app.Running,
+  )
+  assert_eq(surface_recover_calls.val, 1)
+  assert_true(runtime.window_state(win_a) == Some(@app.Ready))
+  assert_eq(backend.present_count_for(win_a), 1)
+
+  // Trigger DeviceLost on Window B; close Window A while SharedDevice is Recovering.
+  backend
+  .fail_next_present_for(
+    win_b,
+    recovery_test_error(@diagnostics.DeviceLost, "present"),
+  )
+  .unwrap()
+  ignore(backend.enqueue_for(win_b, @platform.Input(key_b), 2.0).unwrap())
+  assert_true(
+    runtime.step(backend, recover_cb, clock, timeout_ms=0).unwrap()
+    is @app.Running,
+  )
+  assert_true(
+    runtime.step(backend, recover_cb, clock, timeout_ms=0).unwrap()
+    is @app.Running,
+  )
+  assert_true(runtime.device_state() == @app.Recovering)
+
+  win_a_closed.val = true
+  ignore(backend.enqueue_for(win_a, @platform.CloseRequested, 1.0).unwrap())
+  assert_true(
+    runtime.step(backend, recover_cb, clock, timeout_ms=0).unwrap()
+    is @app.Running,
+  )
+  assert_true(
+    runtime.step(backend, recover_cb, clock, timeout_ms=0).unwrap()
+    is @app.Running,
+  )
+
+  // Advance past deadline (60 + 120 = 180) so SharedDevice expires to Unavailable.
+  now.val = 200UL
+  assert_true(
+    runtime.step(backend, recover_cb, clock, timeout_ms=0).unwrap()
+    is @app.Running,
+  )
+  assert_true(runtime.device_state() == @app.Unavailable)
+  assert_eq(recreate_win_a_after_close.val, 0)
+
+  // Explicit restart recovers only live Window B (with image re-upload); delayed FrameCompleted is harmless.
+  allow_device_recover.val = true
+  assert_true(runtime.restart_device_recovery(now.val))
+  now.val = 260UL
+  assert_true(
+    runtime.step(backend, recover_cb, clock, timeout_ms=0).unwrap()
+    is @app.Running,
+  )
+  assert_true(runtime.device_state() == @app.Ready)
+  assert_eq(reuploaded_images.val, 1)
+  assert_eq(recreate_win_a_after_close.val, 0)
+
+  ignore(backend.enqueue_for(win_b, @platform.FrameCompleted, 2.0).unwrap())
+  assert_true(
+    runtime.step(backend, recover_cb, clock, timeout_ms=0).unwrap()
+    is @app.Running,
+  )
+  assert_true(runtime.device_state() == @app.Ready)
+  assert_eq(recreate_win_a_after_close.val, 0)
+
+  // Close Window B to finish cleanly.
+  ignore(backend.enqueue_for(win_b, @platform.CloseRequested, 2.0).unwrap())
+  let mut completed = false
+  for _i = 0; _i < 4; _i = _i + 1 {
+    if runtime.step(backend, recover_cb, clock, timeout_ms=0).unwrap()
+      is @app.Completed(_) {
+      completed = true
+      break
+    }
+  }
+  assert_true(completed)
+}

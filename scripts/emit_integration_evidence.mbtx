@@ -154,6 +154,31 @@ fn is_valid_status(status : String) -> Bool {
 }
 
 ///|
+fn is_safe_artifact_name(name : String) -> Bool {
+  if name.length() == 0 || name == "." || name == ".." {
+    return false
+  }
+  if name.contains("..") || name.contains("/") || name.contains("\\") {
+    return false
+  }
+  true
+}
+
+///|
+fn is_safe_relative_path(path : String) -> Bool {
+  if path.length() == 0 || path.has_prefix("/") || path.contains("\\") {
+    return false
+  }
+  for part in path.split("/") {
+    let seg = part.to_owned()
+    if seg == ".." {
+      return false
+    }
+  }
+  true
+}
+
+///|
 fn normalize_arch(raw : String) -> String {
   if raw == "amd64" || raw == "x86_64" {
     "x64"
@@ -239,6 +264,7 @@ struct ArtifactEntry {
   name : String
   sha256 : String
   bytes : Int
+  content : String
 }
 
 ///|
@@ -259,7 +285,7 @@ fn parse_kv(raw : String) -> Result[KeyVal, String] {
       if key.length() == 0 || val.length() == 0 {
         Err("empty key or value in: " + raw)
       } else {
-        Ok({ key, val, })
+        Ok({ key, val })
       }
     }
   }
@@ -269,18 +295,105 @@ fn parse_kv(raw : String) -> Result[KeyVal, String] {
 fn describe_artifact(
   path : String,
   explicit_name : String?,
+  artifact_root : String?,
 ) -> Result[ArtifactEntry, String] {
-  let bytes = @fs.read_file_to_bytes(path) catch {
-    _ => return Err("failed to read artifact file: " + path)
+  let resolved_path = match artifact_root {
+    Some(root) => {
+      if !is_safe_relative_path(path) {
+        return Err("artifact path escapes --artifact-root: " + path)
+      }
+      root + "/" + path
+    }
+    None => path
+  }
+  let bytes = @fs.read_file_to_bytes(resolved_path) catch {
+    _ => return Err("failed to read artifact file: " + resolved_path)
   }
   let name = match explicit_name {
     Some(n) if n.length() > 0 => n
     _ => basename_of(path)
   }
-  if name.length() == 0 {
-    return Err("artifact name must be non-empty")
+  if !is_safe_artifact_name(name) {
+    return Err("unsafe or empty artifact name: " + name)
   }
-  Ok({ name, sha256: sha256_bytes(bytes), bytes: bytes.length(), })
+  let content = @fs.read_file_to_string(resolved_path) catch { _ => "" }
+  Ok({ name, sha256: sha256_bytes(bytes), bytes: bytes.length(), content })
+}
+
+///|
+fn verify_measured_check(
+  check : CheckEntry,
+  artifacts : Array[ArtifactEntry],
+) -> Result[Unit, String] {
+  if check.status != "PASS" {
+    return Ok(())
+  }
+  let ev = trim_ascii(check.evidence)
+  if !is_safe_artifact_name(ev) {
+    return Err(
+      "measured PASS check '" + check.id + "' requires safe artifact name",
+    )
+  }
+  let mut matched : ArtifactEntry? = None
+  for a in artifacts {
+    if a.name == ev {
+      matched = Some(a)
+      break
+    }
+  }
+  let art = match matched {
+    Some(a) => a
+    None =>
+      return Err(
+        "measured PASS check '" +
+        check.id +
+        "' evidence '" +
+        ev +
+        "' is not present in hashed artifacts",
+      )
+  }
+  if art.bytes <= 0 {
+    return Err(
+      "measured PASS check '" +
+      check.id +
+      "' evidence '" +
+      ev +
+      "' is empty (0 bytes)",
+    )
+  }
+  match check.id {
+    "gpui.window.lifecycle" => {
+      let x11_ok = art.content.contains("X11_SMOKE_VERIFIER_PASS") &&
+        art.content.contains("exit_code=0") &&
+        art.content.contains("leftover=0")
+      let macos_ok = art.content.contains("MACOS_LIFECYCLE_PASS")
+      if !x11_ok && !macos_ok {
+        return Err(
+          "measured PASS check 'gpui.window.lifecycle' evidence '" +
+          ev +
+          "' lacks verified lifecycle pass marker",
+        )
+      }
+    }
+    "gpui.scene.readback" =>
+      if !art.content.contains("READBACK_PASS") {
+        return Err(
+          "measured PASS check 'gpui.scene.readback' evidence '" +
+          ev +
+          "' lacks READBACK_PASS proof marker",
+        )
+      }
+    "gpui.text.ime" =>
+      if !art.content.contains("IME_VERIFIER_PASS") {
+        return Err(
+          "measured PASS check 'gpui.text.ime' evidence '" +
+          ev +
+          "' lacks IME_VERIFIER_PASS proof marker",
+        )
+      }
+    _ => ()
+  }
+  Ok(())
 }
 
 ///|
@@ -350,7 +463,8 @@ fn render_evidence_json(
   }
   let seen_artifacts : Map[String, Bool] = Map([])
   for a in artifacts {
-    if a.name.length() == 0 || !is_lower_hex(a.sha256, 64) || a.bytes < 0 {
+    if !is_safe_artifact_name(a.name) || !is_lower_hex(a.sha256, 64) ||
+      a.bytes < 0 {
       return Err("invalid artifact entry: " + a.name)
     }
     if seen_artifacts.contains(a.name) {
@@ -370,10 +484,11 @@ fn render_evidence_json(
     seen_checks.set(c.id, true)
     if c.status == "PASS" {
       has_pass = true
-      if measured && trim_ascii(c.evidence).length() == 0 {
-        return Err(
-          "measured PASS check '" + c.id + "' requires non-empty evidence",
-        )
+      if measured {
+        match verify_measured_check(c, artifacts) {
+          Ok(_) => ()
+          Err(err) => return Err(err)
+        }
       }
     }
   }
@@ -528,8 +643,8 @@ fn validate_rendered_json(raw : String) -> Result[Unit, String] {
         match item {
           Object(a) => {
             match a.get("name") {
-              Some(String(n)) if n.length() > 0 => ()
-              _ => return Err("artifact.name must be non-empty string")
+              Some(String(n)) if is_safe_artifact_name(n) => ()
+              _ => return Err("artifact.name must be safe non-empty string")
             }
             match a.get("sha256") {
               Some(String(h)) if is_lower_hex(h, 64) => ()
@@ -716,7 +831,7 @@ fn run_self_test() -> Unit {
       id: "gpui.window.lifecycle",
       status: "PASS",
       detail: "x11 smoke",
-      evidence: "x11-smoke.log",
+      evidence: "verifier-result.txt",
     },
     {
       id: "gpui.scene.readback",
@@ -749,9 +864,15 @@ fn run_self_test() -> Unit {
     Ok(_) => abort("case 6 should reject measured=true PASS without artifacts")
   }
 
-  // Case 7: Accept measured=true PASS with real artifact + toolchain
-  let fake_art : Array[ArtifactEntry] = [
-    { name: "x11-smoke.log", sha256: abc_hash, bytes: 3 },
+  // Case 7: Accept measured=true PASS with matching verified artifact + toolchain
+  let lifecycle_proof = "X11_SMOKE_VERIFIER_PASS window=1 initial=480x280 resized=640x360 exit_code=0 leftover=0"
+  let valid_art : Array[ArtifactEntry] = [
+    {
+      name: "verifier-result.txt",
+      sha256: abc_hash,
+      bytes: lifecycle_proof.length(),
+      content: lifecycle_proof,
+    },
   ]
   match
     render_evidence_json(
@@ -764,7 +885,7 @@ fn run_self_test() -> Unit {
       tc,
       "x11-egl",
       deps,
-      fake_art,
+      valid_art,
       pass_checks,
     ) {
     Ok(doc) => {
@@ -775,6 +896,133 @@ fn run_self_test() -> Unit {
       passed += 1
     }
     Err(err) => abort("case 7 failed: " + err)
+  }
+
+  // Case 8: Reject measured=true PASS whose evidence name does not match any hashed artifact
+  let fake_ref_checks : Array[CheckEntry] = [
+    {
+      id: "gpui.window.lifecycle",
+      status: "PASS",
+      detail: "x11 smoke",
+      evidence: "missing-log.txt",
+    },
+    {
+      id: "gpui.scene.readback",
+      status: "NOT_RUN",
+      detail: "not run",
+      evidence: "",
+    },
+    {
+      id: "gpui.text.ime",
+      status: "NOT_RUN",
+      detail: "not run",
+      evidence: "",
+    },
+  ]
+  match
+    render_evidence_json(
+      sha,
+      false,
+      None,
+      true,
+      "linux",
+      "x64",
+      tc,
+      "x11-egl",
+      deps,
+      valid_art,
+      fake_ref_checks,
+    ) {
+    Err(_) => passed += 1
+    Ok(_) => abort("case 8 should reject unreferenced evidence name")
+  }
+
+  // Case 9: Reject measured=true PASS referencing an empty (0-byte) artifact
+  let empty_art : Array[ArtifactEntry] = [
+    { name: "verifier-result.txt", sha256: empty_hash, bytes: 0, content: "" },
+  ]
+  match
+    render_evidence_json(
+      sha,
+      false,
+      None,
+      true,
+      "linux",
+      "x64",
+      tc,
+      "x11-egl",
+      deps,
+      empty_art,
+      pass_checks,
+    ) {
+    Err(_) => passed += 1
+    Ok(_) => abort("case 9 should reject 0-byte evidence artifact")
+  }
+
+  // Case 10: Reject log swap (using lifecycle log as gpui.text.ime PASS evidence)
+  let swapped_ime_checks : Array[CheckEntry] = [
+    {
+      id: "gpui.window.lifecycle",
+      status: "PASS",
+      detail: "x11 smoke",
+      evidence: "verifier-result.txt",
+    },
+    {
+      id: "gpui.scene.readback",
+      status: "NOT_RUN",
+      detail: "not run",
+      evidence: "",
+    },
+    {
+      id: "gpui.text.ime",
+      status: "PASS",
+      detail: "swapped char-only log",
+      evidence: "verifier-result.txt",
+    },
+  ]
+  match
+    render_evidence_json(
+      sha,
+      false,
+      None,
+      true,
+      "linux",
+      "x64",
+      tc,
+      "x11-egl",
+      deps,
+      valid_art,
+      swapped_ime_checks,
+    ) {
+    Err(_) => passed += 1
+    Ok(_) => abort("case 10 should reject swapped log for gpui.text.ime")
+  }
+
+  // Case 11: Reject path traversal in artifact name
+  let traversal_art : Array[ArtifactEntry] = [
+    {
+      name: "../escape.log",
+      sha256: abc_hash,
+      bytes: 12,
+      content: lifecycle_proof,
+    },
+  ]
+  match
+    render_evidence_json(
+      sha,
+      false,
+      None,
+      false,
+      "linux",
+      "x64",
+      tc,
+      "x11-egl",
+      deps,
+      traversal_art,
+      unmeasured_checks,
+    ) {
+    Err(_) => passed += 1
+    Ok(_) => abort("case 11 should reject path traversal in artifact name")
   }
 
   println("INTEGRATION_EVIDENCE_SELF_TEST_PASS cases=" + passed.to_string())
@@ -793,6 +1041,7 @@ fn main {
   let mut measured = false
   let mut os = "linux"
   let mut arch = "x64"
+  let mut artifact_root : String? = None
   let toolchain : Array[KeyVal] = []
   let dependencies : Array[KeyVal] = []
   let artifacts : Array[ArtifactEntry] = []
@@ -846,6 +1095,10 @@ fn main {
         arch = args[i + 1]
         i += 2
       }
+      "--artifact-root" => {
+        artifact_root = Some(args[i + 1])
+        i += 2
+      }
       "--toolchain-kv" => {
         match parse_kv(args[i + 1]) {
           Ok(kv) => toolchain.push(kv)
@@ -861,7 +1114,7 @@ fn main {
         i += 2
       }
       "--artifact" => {
-        match describe_artifact(args[i + 1], None) {
+        match describe_artifact(args[i + 1], None, artifact_root) {
           Ok(entry) => artifacts.push(entry)
           Err(err) => abort(err)
         }
@@ -870,7 +1123,7 @@ fn main {
       "--artifact-as" => {
         match parse_kv(args[i + 1]) {
           Ok(kv) =>
-            match describe_artifact(kv.val, Some(kv.key)) {
+            match describe_artifact(kv.val, Some(kv.key), artifact_root) {
               Ok(entry) => artifacts.push(entry)
               Err(err) => abort(err)
             }
