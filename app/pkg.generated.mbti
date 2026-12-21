@@ -15,6 +15,8 @@ pub fn[B : @platform.Backend, V : WindowView] run_window_with_recovery(B, @platf
 
 pub fn[B : @platform.Backend, V : WindowView] run_windows(B, Array[(@platform.WindowId, V)], timeout_ms? : Int32, max_ticks? : Int32?, present_on_start? : Bool) -> Result[MultiWindowOutcome, @diagnostics.FrameworkError]
 
+pub fn[B : @platform.Backend, V : WindowView] run_windows_with_recovery(B, Array[(@platform.WindowId, V)], (RecoveryScope) -> Result[Unit, @diagnostics.FrameworkError], () -> UInt64, on_renderer_state? : (RecoveryScope, RendererState, @diagnostics.FrameworkError?) -> Result[EventOutcome, @diagnostics.FrameworkError], config? : RecoveryConfig, timeout_ms? : Int32, max_ticks? : Int32?, present_on_start? : Bool) -> Result[MultiWindowOutcome, @diagnostics.FrameworkError]
+
 // Errors
 
 // Types and methods
@@ -41,6 +43,25 @@ pub fn MultiWindowOutcome::remaining_windows(Self) -> Int32
 pub fn MultiWindowOutcome::total_events(Self) -> Int32
 pub fn MultiWindowOutcome::total_frames(Self) -> Int32
 
+pub struct MultiWindowRecoveryRuntime[V] {
+  // private fields
+}
+pub fn[V] MultiWindowRecoveryRuntime::device_attempts(Self[V]) -> Int32
+pub fn[V] MultiWindowRecoveryRuntime::device_state(Self[V]) -> RendererState
+pub fn[B : @platform.Backend, V] MultiWindowRecoveryRuntime::new(B, Array[(@platform.WindowId, V)], config? : RecoveryConfig, present_on_start? : Bool) -> Result[Self[V], @diagnostics.FrameworkError]
+pub fn[V] MultiWindowRecoveryRuntime::outcome(Self[V], RunStopReason) -> MultiWindowOutcome
+pub fn[V] MultiWindowRecoveryRuntime::restart_device_recovery(Self[V], UInt64) -> Bool
+pub fn[V] MultiWindowRecoveryRuntime::restart_surface_recovery(Self[V], @platform.WindowId, UInt64) -> Bool
+pub fn[B : @platform.Backend, V : WindowView] MultiWindowRecoveryRuntime::step(Self[V], B, (RecoveryScope) -> Result[Unit, @diagnostics.FrameworkError], () -> UInt64, on_renderer_state? : (RecoveryScope, RendererState, @diagnostics.FrameworkError?) -> Result[EventOutcome, @diagnostics.FrameworkError], timeout_ms? : Int32) -> Result[PumpStep, @diagnostics.FrameworkError]
+pub fn[V] MultiWindowRecoveryRuntime::surface_attempts(Self[V], @platform.WindowId) -> Int32?
+pub fn[V] MultiWindowRecoveryRuntime::ticks(Self[V]) -> Int32
+pub fn[V] MultiWindowRecoveryRuntime::window_state(Self[V], @platform.WindowId) -> RendererState?
+
+pub(all) enum PumpStep {
+  Running
+  Completed(MultiWindowOutcome)
+}
+
 pub struct RecoveryConfig {
   // private fields
 }
@@ -48,6 +69,11 @@ pub fn RecoveryConfig::backoff_ms(Self) -> Array[UInt64]
 pub fn RecoveryConfig::deadline_ms(Self) -> UInt64
 pub fn RecoveryConfig::new(Array[UInt64], UInt64) -> Result[Self, @diagnostics.FrameworkError]
 pub fn RecoveryConfig::standard() -> Self
+
+pub(all) enum RecoveryScope {
+  Surface(@platform.WindowId)
+  SharedDevice(Array[@platform.WindowId])
+}
 
 pub(all) enum RecoveryStep {
   WaitMs(UInt64)
