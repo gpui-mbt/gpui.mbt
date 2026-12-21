@@ -143,6 +143,54 @@ pub fn WindowRunOutcome::last_sequence(self : WindowRunOutcome) -> Int64 {
 }
 
 ///|
+/// Per-window runtime state shared by single-window and multi-window loops.
+priv struct ManagedWindow[V] {
+  id : @platform.WindowId
+  view : V
+  mut metrics : WindowMetrics
+  mut dirty : Bool
+  mut waiting_for_frame : Bool
+  mut closing : Bool
+  mut destroyed : Bool
+  mut last_sequence : Int64
+}
+
+///|
+fn[V] ManagedWindow::new(
+  id : @platform.WindowId,
+  view : V,
+  metrics : WindowMetrics,
+  present_on_start : Bool,
+) -> ManagedWindow[V] {
+  {
+    id,
+    view,
+    metrics,
+    dirty: present_on_start,
+    waiting_for_frame: false,
+    closing: false,
+    destroyed: false,
+    last_sequence: 0L,
+  }
+}
+
+///|
+fn[V] ManagedWindow::can_present(self : ManagedWindow[V]) -> Bool {
+  !self.destroyed && !self.closing && self.dirty && !self.waiting_for_frame
+}
+
+///|
+fn[V] ManagedWindow::on_frame_completed(self : ManagedWindow[V]) -> Unit {
+  self.waiting_for_frame = false
+}
+
+///|
+priv enum PresentAttempt {
+  Presented
+  DeferredBusy
+}
+
+///|
 fn app_finite(value : Double) -> Bool {
   !value.is_nan() && !value.is_inf()
 }
@@ -159,6 +207,11 @@ fn app_error(
     backend="window-runtime",
     message~,
   )
+}
+
+///|
+fn[B : @platform.Backend] app_supports_frame_scheduling(backend : B) -> Bool {
+  backend.require_capability(@platform.FrameScheduling) is Ok(_)
 }
 
 ///|
@@ -215,6 +268,76 @@ fn[B : @platform.Backend] app_stop_window(
 }
 
 ///|
+/// Sample metrics, validate scene, and present one managed window.
+/// A `Busy` error keeps `dirty = true`, sets `waiting_for_frame = true`, and
+/// returns `Ok(DeferredBusy)` so the loop waits for `FrameCompleted` (or the
+/// next event tick when `FrameScheduling` is unavailable) without aborting or
+/// updating frame counts.
+fn[B : @platform.Backend, V : WindowView] app_try_present_window(
+  backend : B,
+  state : ManagedWindow[V],
+) -> Result[PresentAttempt, @diagnostics.FrameworkError] {
+  state.metrics = match app_sample_metrics(backend, state.id) {
+    Err(error) => return Err(error)
+    Ok(value) => value
+  }
+  let snapshot = match state.view.scene(state.metrics) {
+    Err(error) => return Err(error)
+    Ok(value) => value
+  }
+  match app_validate_scene(snapshot, state.metrics) {
+    Err(error) => return Err(error)
+    Ok(_) => ()
+  }
+  match backend.present(state.id, snapshot) {
+    Ok(_) => {
+      state.dirty = false
+      state.waiting_for_frame = false
+      Ok(Presented)
+    }
+    Err(error) =>
+      if error.code() is @diagnostics.Busy {
+        state.waiting_for_frame = true
+        Ok(DeferredBusy)
+      } else {
+        Err(error)
+      }
+  }
+}
+
+///|
+fn[B : @platform.Backend, V] app_apply_single_outcome(
+  backend : B,
+  state : ManagedWindow[V],
+  outcome : EventOutcome,
+) -> Result[Unit, @diagnostics.FrameworkError] {
+  if outcome.exit {
+    state.dirty = false
+    state.waiting_for_frame = false
+    if !state.closing && !state.destroyed {
+      match app_stop_window(backend, state.id, true) {
+        Err(error) => return Err(error)
+        Ok(_) => ()
+      }
+      state.closing = true
+    }
+  } else if outcome.close {
+    state.dirty = false
+    state.waiting_for_frame = false
+    if !state.closing && !state.destroyed {
+      match app_stop_window(backend, state.id, false) {
+        Err(error) => return Err(error)
+        Ok(_) => ()
+      }
+      state.closing = true
+    }
+  } else if outcome.repaint && !state.closing && !state.destroyed {
+    state.dirty = true
+  }
+  Ok(())
+}
+
+///|
 /// Run one already-created native window until it is destroyed or `max_ticks`
 /// is reached. The caller owns host startup/shutdown. `after_present` and
 /// `on_idle` let applications poll native work and drive bounded tests without
@@ -235,151 +358,109 @@ pub fn[B : @platform.Backend, V : WindowView] run_window(
       return Err(app_error("window_runtime", "max_ticks must be non-negative"))
     _ => ()
   }
-  let initial = app_sample_metrics(backend, window)
-  let mut metrics = match initial {
+  let initial = match app_sample_metrics(backend, window) {
     Err(error) => return Err(error)
     Ok(value) => value
   }
-  let mut dirty = present_on_start
-  let mut closing = false
-  let mut done = false
+  let supports_frame_scheduling = app_supports_frame_scheduling(backend)
+  let state = ManagedWindow::new(window, view, initial, present_on_start)
   let mut frames = 0
   let mut events = 0
-  let mut last_sequence : Int64 = 0
   let mut ticks = 0
-  while !done {
+  while !state.destroyed {
     if max_ticks is Some(limit) && ticks >= limit {
-      return Ok({ reason: MaxTicks, frames, events, last_sequence, })
+      return Ok({
+        reason: MaxTicks,
+        frames,
+        events,
+        last_sequence: state.last_sequence,
+      })
     }
     ticks += 1
-    if !closing && dirty {
-      metrics = match app_sample_metrics(backend, window) {
+    if state.can_present() {
+      match app_try_present_window(backend, state) {
         Err(error) => return Err(error)
-        Ok(value) => value
-      }
-      let snapshot = match view.scene(metrics) {
-        Err(error) => return Err(error)
-        Ok(value) => value
-      }
-      match app_validate_scene(snapshot, metrics) {
-        Err(error) => return Err(error)
-        Ok(_) => ()
-      }
-      match backend.present(window, snapshot) {
-        Err(error) => return Err(error)
-        Ok(_) => ()
-      }
-      frames += 1
-      dirty = false
-      let outcome = match view.after_present(metrics) {
-        Err(error) => return Err(error)
-        Ok(value) => value
-      }
-      if outcome.exit {
-        match app_stop_window(backend, window, true) {
-          Err(error) => return Err(error)
-          Ok(_) => ()
+        Ok(DeferredBusy) => ()
+        Ok(Presented) => {
+          frames += 1
+          let outcome = match state.view.after_present(state.metrics) {
+            Err(error) => return Err(error)
+            Ok(value) => value
+          }
+          match app_apply_single_outcome(backend, state, outcome) {
+            Err(error) => return Err(error)
+            Ok(_) => ()
+          }
         }
-        closing = true
-      } else if outcome.close {
-        match app_stop_window(backend, window, false) {
-          Err(error) => return Err(error)
-          Ok(_) => ()
-        }
-        closing = true
-      } else if outcome.repaint {
-        dirty = true
       }
     }
     let event = match backend.next_event(timeout_ms~) {
       Err(error) => return Err(error)
       Ok(None) => {
-        if !closing {
-          let outcome = match view.on_idle(metrics) {
+        if !supports_frame_scheduling {
+          state.waiting_for_frame = false
+        }
+        if !state.closing && !state.destroyed {
+          let outcome = match state.view.on_idle(state.metrics) {
             Err(error) => return Err(error)
             Ok(value) => value
           }
-          if outcome.exit {
-            match app_stop_window(backend, window, true) {
-              Err(error) => return Err(error)
-              Ok(_) => ()
-            }
-            closing = true
-          } else if outcome.close {
-            match app_stop_window(backend, window, false) {
-              Err(error) => return Err(error)
-              Ok(_) => ()
-            }
-            closing = true
-          } else if outcome.repaint {
-            dirty = true
+          match app_apply_single_outcome(backend, state, outcome) {
+            Err(error) => return Err(error)
+            Ok(_) => ()
           }
         }
         continue
       }
       Ok(Some(value)) => value
     }
+    if !supports_frame_scheduling {
+      state.waiting_for_frame = false
+    }
     if event.window() == window {
-      if event.sequence() <= last_sequence {
+      if event.sequence() <= state.last_sequence {
         return Err(
           app_error("window_event_sequence", "event sequence did not increase"),
         )
       }
-      last_sequence = event.sequence()
+      state.last_sequence = event.sequence()
       if event.kind() is @platform.Destroyed {
-        done = true
-      } else if !closing {
-        events += 1
-        let kind = event.kind()
-        if kind is @platform.Resized(width=_, height=_) ||
-          kind is @platform.ScaleChanged {
-          metrics = match app_sample_metrics(backend, window) {
+        state.destroyed = true
+      } else {
+        if event.kind() is @platform.FrameCompleted {
+          state.on_frame_completed()
+        }
+        if !state.closing {
+          events += 1
+          let kind = event.kind()
+          if kind is @platform.Resized(width=_, height=_) ||
+            kind is @platform.ScaleChanged {
+            state.metrics = match app_sample_metrics(backend, window) {
+              Err(error) => return Err(error)
+              Ok(value) => value
+            }
+          }
+          let outcome = match state.view.handle_event(event, state.metrics) {
             Err(error) => return Err(error)
             Ok(value) => value
           }
-        }
-        let outcome = match view.handle_event(event, metrics) {
-          Err(error) => return Err(error)
-          Ok(value) => value
-        }
-        if outcome.exit {
-          match app_stop_window(backend, window, true) {
+          match app_apply_single_outcome(backend, state, outcome) {
             Err(error) => return Err(error)
             Ok(_) => ()
           }
-          closing = true
-        } else if outcome.close {
-          match app_stop_window(backend, window, false) {
-            Err(error) => return Err(error)
-            Ok(_) => ()
-          }
-          closing = true
-        } else if outcome.repaint {
-          dirty = true
         }
       }
-    } else if event.kind() is @platform.ExitRequested && !closing {
+    } else if event.kind() is @platform.ExitRequested && !state.closing {
       events += 1
-      let outcome = match view.handle_event(event, metrics) {
+      let outcome = match state.view.handle_event(event, state.metrics) {
         Err(error) => return Err(error)
         Ok(value) => value
       }
-      if outcome.exit {
-        match app_stop_window(backend, window, true) {
-          Err(error) => return Err(error)
-          Ok(_) => ()
-        }
-        closing = true
-      } else if outcome.close {
-        match app_stop_window(backend, window, false) {
-          Err(error) => return Err(error)
-          Ok(_) => ()
-        }
-        closing = true
-      } else if outcome.repaint {
-        dirty = true
+      match app_apply_single_outcome(backend, state, outcome) {
+        Err(error) => return Err(error)
+        Ok(_) => ()
       }
     }
   }
-  Ok({ reason: Destroyed, frames, events, last_sequence, })
+  Ok({ reason: Destroyed, frames, events, last_sequence: state.last_sequence, })
 }
