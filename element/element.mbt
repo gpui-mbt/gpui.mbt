@@ -344,9 +344,19 @@ pub fn DispatchOutcome::was_stopped(self : DispatchOutcome) -> Bool {
 pub struct ElementTree {
   priv physical_viewport : @primitives.Rect?
   priv nodes : Array[ElementNode]
+  priv index_by_id : Map[UInt64, Int32]
   focused : UInt64?
   priv lineage : UInt64
   priv owner : FocusOwner?
+}
+
+///|
+fn build_element_index(nodes : Array[ElementNode]) -> Map[UInt64, Int32] {
+  let index_by_id : Map[UInt64, Int32] = Map([])
+  for index = 0; index < nodes.length(); index = index + 1 {
+    index_by_id.set(nodes[index].id, index)
+  }
+  index_by_id
 }
 
 ///|
@@ -357,10 +367,11 @@ pub fn ElementTree::new(
   nodes : Array[ElementNode],
 ) -> Result[ElementTree, ElementError] {
   let owned = copy_nodes(nodes)
+  let index_by_id : Map[UInt64, Int32] = Map([])
   let mut failure : ElementError? = None
   let mut has_attachment = false
   let mut has_scroll = false
-  let mut ancestors : Array[UInt64] = []
+  let ancestors : Array[UInt64] = []
   let mut index = 0
   while index < owned.length() && failure is None {
     let node = owned[index]
@@ -377,20 +388,24 @@ pub fn ElementTree::new(
       return Err(UnsupportedAnchoredComposition)
     }
     let group_root = node.deferred_group == Some(node.id)
-    let mut parent_found = false
-    for previous = 0; previous < index; previous = previous + 1 {
-      let parent = owned[previous]
-      if Some(parent.id) == node.parent {
-        parent_found = true
-        if group_root {
-          if parent.deferred_group is Some(_) && node.anchored_after is None {
-            return Err(UnsupportedAnchoredComposition)
+    let parent_found = match node.parent {
+      Some(parent_id) =>
+        match index_by_id.get(parent_id) {
+          Some(parent_index) => {
+            let parent = owned[parent_index]
+            if group_root {
+              if parent.deferred_group is Some(_) && node.anchored_after is None {
+                return Err(UnsupportedAnchoredComposition)
+              }
+            } else if node.deferred != parent.deferred ||
+              node.deferred_group != parent.deferred_group {
+              return Err(UnsupportedAnchoredComposition)
+            }
+            true
           }
-        } else if node.deferred != parent.deferred ||
-          node.deferred_group != parent.deferred_group {
-          return Err(UnsupportedAnchoredComposition)
+          None => false
         }
-      }
+      None => false
     }
     if !parent_found && node.deferred_group is Some(_) && !group_root {
       return Err(UnsupportedAnchoredComposition)
@@ -414,14 +429,12 @@ pub fn ElementTree::new(
           node.window_clip is None {
           return Err(InvalidAnchoredShape)
         }
-        let mut reference_found = false
-        for previous = 0; previous < index; previous = previous + 1 {
-          let candidate = owned[previous]
-          if candidate.id == reference_id &&
-            candidate.parent == node.parent &&
-            node.parent is Some(_) {
-            reference_found = true
+        let reference_found = match index_by_id.get(reference_id) {
+          Some(ref_index) => {
+            let candidate = owned[ref_index]
+            candidate.parent == node.parent && node.parent is Some(_)
           }
+          None => false
         }
         let mut ancestor = node.parent
         let mut attachment_count = 0
@@ -429,9 +442,9 @@ pub fn ElementTree::new(
         while ancestor is Some(_) {
           let current_id = ancestor.unwrap()
           ancestor = None
-          for previous = 0; previous < index; previous = previous + 1 {
-            let candidate = owned[previous]
-            if candidate.id == current_id {
+          match index_by_id.get(current_id) {
+            Some(prev_index) => {
+              let candidate = owned[prev_index]
               if candidate.anchored_after is Some(_) {
                 attachment_count += 1
                 if attachment_count >= 2 ||
@@ -449,8 +462,8 @@ pub fn ElementTree::new(
                 different_clip = true
               }
               ancestor = candidate.parent
-              break
             }
+            None => ()
           }
         }
         if attachment_count > 0 && different_clip {
@@ -461,19 +474,14 @@ pub fn ElementTree::new(
         }
       }
     }
-    let mut prior = 0
-    let mut duplicate = false
-    while prior < index && !duplicate {
-      if owned[prior].id == node.id {
-        duplicate = true
-      }
-      prior += 1
-    }
-    if duplicate {
+    if index_by_id.contains(node.id) {
       failure = Some(DuplicateId)
     } else {
       match node.parent {
-        None => ancestors = [node.id]
+        None => {
+          ancestors.clear()
+          ancestors.push(node.id)
+        }
         Some(parent_id) => {
           let mut ancestor_index = ancestors.length()
           let mut parent_depth = -1
@@ -484,31 +492,22 @@ pub fn ElementTree::new(
             }
           }
           if parent_depth < 0 {
-            let mut parent_seen = false
-            let mut prior = 0
-            while prior < index && !parent_seen {
-              if owned[prior].id == parent_id {
-                parent_seen = true
-              }
-              prior += 1
-            }
-            if parent_seen {
-              failure = Some(InvalidPreorder)
+            failure = if index_by_id.contains(parent_id) {
+              Some(InvalidPreorder)
             } else {
-              failure = Some(MissingParent)
+              Some(MissingParent)
             }
           } else {
-            let next_ancestors : Array[UInt64] = []
-            let mut depth = 0
-            while depth <= parent_depth {
-              next_ancestors.push(ancestors[depth])
-              depth += 1
+            while ancestors.length() > parent_depth + 1 {
+              ignore(ancestors.pop())
             }
-            next_ancestors.push(node.id)
-            ancestors = next_ancestors
+            ancestors.push(node.id)
           }
         }
       }
+    }
+    if failure is None {
+      index_by_id.set(node.id, index)
     }
     index += 1
   }
@@ -523,6 +522,7 @@ pub fn ElementTree::new(
         Some(lineage) =>
           Ok({
             nodes: owned,
+            index_by_id,
             focused: None,
             lineage,
             owner: None,
@@ -552,15 +552,10 @@ pub fn ElementTree::focus_owner(self : ElementTree) -> FocusOwner? {
 
 ///|
 pub fn ElementTree::node(self : ElementTree, id : UInt64) -> ElementNode? {
-  let mut found : ElementNode? = None
-  let mut index = 0
-  while index < self.nodes.length() && found is None {
-    if self.nodes[index].id == id {
-      found = Some(self.nodes[index])
-    }
-    index += 1
+  match self.index_by_id.get(id) {
+    Some(index) => Some(self.nodes[index])
+    None => None
   }
-  found
 }
 
 ///|
@@ -805,6 +800,7 @@ pub fn ElementTree::with_focus(
             Ok({
               physical_viewport: self.physical_viewport,
               nodes: self.nodes,
+              index_by_id: self.index_by_id,
               focused: Some(id),
               lineage: self.lineage,
               owner: Some({ id, lineage: self.lineage, acquisition, }),
@@ -834,6 +830,7 @@ pub fn ElementTree::with_focus_owner(
           Ok({
             physical_viewport: self.physical_viewport,
             nodes: self.nodes,
+            index_by_id: self.index_by_id,
             focused: Some(owner.id),
             lineage: self.lineage,
             owner: Some(owner),
@@ -880,24 +877,16 @@ pub fn ElementTree::without_subtree(
   if self.node(id) is None {
     Err(UnknownElement)
   } else {
-    let removed : Array[UInt64] = []
+    let removed : Map[UInt64, Unit] = Map([])
     let kept : Array[ElementNode] = []
     for node in self.nodes {
-      let mut remove = node.id == id
-      match node.parent {
-        None => ()
-        Some(parent_id) => {
-          let mut index = 0
-          while index < removed.length() && !remove {
-            if removed[index] == parent_id {
-              remove = true
-            }
-            index += 1
-          }
-        }
-      }
+      let remove = node.id == id ||
+        (match node.parent {
+          None => false
+          Some(parent_id) => removed.contains(parent_id)
+        })
       if remove {
-        removed.push(node.id)
+        removed.set(node.id, ())
       } else {
         kept.push(node)
       }
@@ -908,30 +897,25 @@ pub fn ElementTree::without_subtree(
     for node in kept {
       match node.anchored_after {
         Some(reference) =>
-          for removed_id in removed {
-            if reference == removed_id {
-              return Err(InvalidAnchoredShape)
-            }
+          if removed.contains(reference) {
+            return Err(InvalidAnchoredShape)
           }
         None => ()
       }
     }
-    let mut focused = self.focused
-    match focused {
-      None => ()
-      Some(focused_id) => {
-        let mut index = 0
-        while index < removed.length() && focused is Some(_) {
-          if removed[index] == focused_id {
-            focused = None
-          }
-          index += 1
+    let focused = match self.focused {
+      None => None
+      Some(focused_id) =>
+        if removed.contains(focused_id) {
+          None
+        } else {
+          Some(focused_id)
         }
-      }
     }
     Ok({
       physical_viewport: self.physical_viewport,
       nodes: kept,
+      index_by_id: build_element_index(kept),
       focused,
       lineage: self.lineage,
       owner: if focused is None {
@@ -948,6 +932,7 @@ pub fn ElementTree::clear_focus(self : ElementTree) -> ElementTree {
   {
     physical_viewport: self.physical_viewport,
     nodes: self.nodes,
+    index_by_id: self.index_by_id,
     focused: None,
     lineage: self.lineage,
     owner: None,

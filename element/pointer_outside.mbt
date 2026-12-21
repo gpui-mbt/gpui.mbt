@@ -15,18 +15,19 @@ pub fn PointerOutsideFrame::new(
   listeners : Array[UInt64],
 ) -> Result[PointerOutsideFrame, ElementError] {
   let registered = copy_ids(listeners)
-  for index = 0; index < registered.length(); index = index + 1 {
-    if tree.node(registered[index]) is None {
+  let seen : Map[UInt64, Unit] = Map([])
+  for id in registered {
+    if tree.node(id) is None {
       return Err(UnknownElement)
     }
-    for previous = 0; previous < index; previous = previous + 1 {
-      if registered[previous] == registered[index] {
-        return Err(DuplicateId)
-      }
+    if seen.contains(id) {
+      return Err(DuplicateId)
     }
+    seen.set(id, ())
   }
   let snapshot : ElementTree = {
     nodes: copy_nodes(tree.nodes),
+    index_by_id: tree.index_by_id,
     physical_viewport: tree.physical_viewport,
     focused: tree.focused,
     lineage: tree.lineage,
@@ -35,10 +36,8 @@ pub fn PointerOutsideFrame::new(
   let ordered : Array[UInt64] = []
   for index in deferred_paint_indices(snapshot.nodes) {
     let id = snapshot.nodes[index].id
-    for registered_id in registered {
-      if id == registered_id {
-        ordered.push(id)
-      }
+    if seen.contains(id) {
+      ordered.push(id)
     }
   }
   Ok({ tree: snapshot, listeners: ordered, })
