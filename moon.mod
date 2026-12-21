@@ -1,6 +1,6 @@
 name = "f4ah6o/gpui"
 
-version = "0.10.10"
+version = "0.10.11"
 
 readme = "README.mbt.md"
 
