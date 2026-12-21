@@ -1,0 +1,78 @@
+name: Ubuntu x64 X11 Xvfb smoke verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: x11-xvfb-smoke-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  x11-xvfb-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: hustcer/setup-moonbit@1522f9aef02a8ca0187dfc00a41f5dd6b16750f7 # v1.23
+        with:
+          version: 1.0.0-rc1+3c0520448
+          core-version: 1.0.0-rc1+3c0520448
+      - name: Install Xvfb, xdotool, Mesa, and native X11 dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential pkg-config procps \
+            xvfb xdotool x11-utils mesa-utils \
+            libx11-dev libegl1-mesa-dev libgles2-mesa-dev libgl1-mesa-dri \
+            libxkbcommon-dev libpango1.0-dev libfontconfig1-dev \
+            fontconfig fonts-dejavu-core
+          moon version --all
+      - name: Run X11 verifier, evidence emitter, and process-group self-tests
+        run: |
+          mkdir -p _build/x11-xvfb-smoke
+          moon update
+          moon run scripts/verify_x11_smoke.mbtx -- --self-test
+          moon run scripts/emit_integration_evidence.mbtx -- --self-test
+          bash scripts/run_x11_smoke_xvfb.sh --self-test-proc
+      - name: Run real Xvfb + Mesa + xdotool X11 smoke verification
+        run: |
+          bash scripts/run_x11_smoke_xvfb.sh _build/x11-xvfb-smoke
+      - name: Emit measured integration evidence for X11 lifecycle
+        if: success()
+        run: |
+          MOON_VER="$(moon version | head -n 1)"
+          HEAD_SHA="$(git rev-parse HEAD)"
+          moon run scripts/emit_integration_evidence.mbtx -- \
+            --sha "$HEAD_SHA" \
+            --measured \
+            --os linux \
+            --arch x64 \
+            --toolchain-kv "moon=$MOON_VER" \
+            --profile "x11-egl-xvfb-mesa-software" \
+            --artifact "_build/x11-xvfb-smoke/verifier-result.txt" \
+            --artifact "_build/x11-xvfb-smoke/x11-smoke.log" \
+            --artifact "_build/x11-xvfb-smoke/renderer-meta.txt" \
+            --lifecycle PASS \
+            --lifecycle-detail "Ubuntu 24.04 x64 Xvfb + Mesa software renderer: 480x280 -> click -> 640x360 -> post-resize frame -> char key -> Escape -> exit=0, leftover=0" \
+            --lifecycle-evidence "verifier-result.txt" \
+            --readback NOT_RUN \
+            --readback-detail "dedicated RGBA8 readback verification not run in x11-xvfb-smoke job" \
+            --ime NOT_RUN \
+            --ime-detail "dedicated IME preedit/commit/cancel/focus verification not run in x11-xvfb-smoke job" \
+            --output "_build/x11-xvfb-smoke/integration-evidence.json"
+          cat "_build/x11-xvfb-smoke/integration-evidence.json"
+      - name: Upload X11 Xvfb smoke logs, metadata, verifier output, and evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: x11-xvfb-smoke-evidence
+          path: _build/x11-xvfb-smoke/
+          if-no-files-found: error

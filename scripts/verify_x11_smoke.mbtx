@@ -1,0 +1,680 @@
+----
+import {
+  "moonbitlang/core/env",
+  "moonbitlang/x/fs",
+}
+----
+
+///|
+struct SubmittedFrame {
+  gen : Int32
+  width : Int32
+  height : Int32
+}
+
+///|
+struct SmokeSummary {
+  expected_window : String
+  initial_width : Int32
+  initial_height : Int32
+  resized_width : Int32
+  resized_height : Int32
+  errors : Array[String]
+}
+
+///|
+fn extract_kv(line : String, key : String) -> String? {
+  let prefix = key + "="
+  for token_view in line.split(" ") {
+    let token = token_view.to_owned()
+    if token.has_prefix(prefix) {
+      return Some(token[prefix.length():].to_owned())
+    }
+  }
+  None
+}
+
+///|
+fn parse_int32(raw : String) -> Int32? {
+  if raw.length() == 0 {
+    return None
+  }
+  let mut neg = false
+  let mut idx = 0
+  if raw.has_prefix("-") {
+    neg = true
+    idx = 1
+    if raw.length() == 1 {
+      return None
+    }
+  }
+  let mut acc = 0
+  let slice = raw[idx:].to_owned()
+  for ch in slice {
+    let code = ch.to_int()
+    if code < 48 || code > 57 {
+      return None
+    }
+    acc = acc * 10 + (code - 48)
+  }
+  Some(if neg { -acc } else { acc })
+}
+
+///|
+fn parse_positive_int32(raw : String?) -> Int32? {
+  match raw {
+    None => None
+    Some(s) =>
+      match parse_int32(s) {
+        Some(v) if v > 0 => Some(v)
+        _ => None
+      }
+  }
+}
+
+///|
+fn verify_smoke_log(
+  log_text : String,
+  exit_code : Int32,
+  leftover_processes : Int32,
+) -> SmokeSummary {
+  let errors : Array[String] = []
+  let mut expected_window = ""
+  let mut initial_width = 0
+  let mut initial_height = 0
+  let mut last_seq = 0
+  let mut last_completed = 0
+  let mut last_gen = 0
+  let in_flight : Array[SubmittedFrame] = []
+  let mut in_flight_head = 0
+  let mut saw_initial_frame = false
+  let mut saw_pointer = false
+  let mut saw_resize = false
+  let mut resized_width = 0
+  let mut resized_height = 0
+  let mut resize_min_gen = 0
+  let mut saw_post_resize_frame = false
+  let mut saw_char_key = false
+  let mut saw_escape = false
+  let mut saw_exit = false
+
+  if exit_code != 0 {
+    errors.push("process exited with non-zero code \{exit_code}")
+  }
+  if leftover_processes != 0 {
+    errors.push("leftover smoke processes detected: \{leftover_processes}")
+  }
+
+  for raw_line in log_text.split("\n") {
+    let line = raw_line.trim().to_owned()
+    if !line.has_prefix("GPUI_X11_SMOKE ") {
+      continue
+    }
+    if saw_exit {
+      errors.push("unexpected smoke log line after exit: " + line)
+      continue
+    }
+
+    if line.has_prefix("GPUI_X11_SMOKE started ") {
+      if expected_window != "" {
+        errors.push("duplicate started line")
+      }
+      match extract_kv(line, "window") {
+        Some(w) if w.length() > 0 => expected_window = w
+        _ => errors.push("started line missing window ID")
+      }
+      match parse_positive_int32(extract_kv(line, "width")) {
+        Some(w) => initial_width = w
+        None => errors.push("started line has missing or non-positive width")
+      }
+      match parse_positive_int32(extract_kv(line, "height")) {
+        Some(h) => initial_height = h
+        None => errors.push("started line has missing or non-positive height")
+      }
+    } else if line.has_prefix("GPUI_X11_SMOKE presented ") {
+      let win = extract_kv(line, "window").unwrap_or("")
+      if expected_window == "" || win != expected_window {
+        errors.push("presented belongs to unexpected window '\{win}'")
+        continue
+      }
+      let gen = match parse_positive_int32(extract_kv(line, "gen")) {
+        Some(v) => v
+        None => {
+          errors.push("presented missing positive gen")
+          continue
+        }
+      }
+      let w = match parse_positive_int32(extract_kv(line, "width")) {
+        Some(v) => v
+        None => {
+          errors.push("presented missing positive width")
+          continue
+        }
+      }
+      let h = match parse_positive_int32(extract_kv(line, "height")) {
+        Some(v) => v
+        None => {
+          errors.push("presented missing positive height")
+          continue
+        }
+      }
+      if gen != last_gen + 1 {
+        errors.push(
+          "presented gen out of sequence: got \{gen}, expected \{last_gen + 1}",
+        )
+      }
+      last_gen = gen
+      in_flight.push({ gen, width: w, height: h })
+    } else if line.has_prefix("GPUI_X11_SMOKE busy ") {
+      let win = extract_kv(line, "window").unwrap_or("")
+      if expected_window == "" || win != expected_window {
+        errors.push("busy belongs to unexpected window '\{win}'")
+      }
+    } else if line.has_prefix("GPUI_X11_SMOKE frame ") {
+      let win = extract_kv(line, "window").unwrap_or("")
+      if expected_window == "" || win != expected_window {
+        errors.push(
+          "frame event belongs to unexpected window '\{win}' (expected '\{expected_window}')",
+        )
+        continue
+      }
+      let seq = match parse_positive_int32(extract_kv(line, "seq")) {
+        Some(v) => v
+        None => {
+          errors.push("frame missing positive seq")
+          continue
+        }
+      }
+      if seq <= last_seq {
+        errors.push(
+          "frame seq did not strictly increase: got \{seq}, last \{last_seq}",
+        )
+      } else {
+        last_seq = seq
+      }
+      let completed = match parse_positive_int32(extract_kv(line, "completed")) {
+        Some(v) => v
+        None => {
+          errors.push("frame missing positive completed count")
+          continue
+        }
+      }
+      if completed != last_completed + 1 {
+        errors.push(
+          "frame completed count not contiguous: got \{completed}, expected \{last_completed + 1}",
+        )
+      }
+      last_completed = completed
+      let gen = match parse_positive_int32(extract_kv(line, "gen")) {
+        Some(v) => v
+        None => {
+          errors.push("frame missing positive gen")
+          continue
+        }
+      }
+      let w = match parse_positive_int32(extract_kv(line, "width")) {
+        Some(v) => v
+        None => {
+          errors.push("frame missing positive width")
+          continue
+        }
+      }
+      let h = match parse_positive_int32(extract_kv(line, "height")) {
+        Some(v) => v
+        None => {
+          errors.push("frame missing positive height")
+          continue
+        }
+      }
+      if in_flight_head >= in_flight.length() {
+        errors.push("frame completed without matching presented submission")
+      } else {
+        let submitted = in_flight[in_flight_head]
+        in_flight_head += 1
+        if submitted.gen != gen || submitted.width != w || submitted.height != h {
+          errors.push(
+            "frame completion gen=\{gen} \{w}x\{h} does not match FIFO presented gen=\{submitted.gen} \{submitted.width}x\{submitted.height}",
+          )
+        }
+      }
+      if !saw_initial_frame && w == initial_width && h == initial_height {
+        saw_initial_frame = true
+      }
+      if saw_resize &&
+        gen >= resize_min_gen &&
+        w == resized_width &&
+        h == resized_height {
+        saw_post_resize_frame = true
+      }
+    } else if line.has_prefix("GPUI_X11_SMOKE pointer_press ") {
+      let win = extract_kv(line, "window").unwrap_or("")
+      if expected_window == "" || win != expected_window {
+        errors.push("pointer_press belongs to unexpected window '\{win}'")
+        continue
+      }
+      let seq = match parse_positive_int32(extract_kv(line, "seq")) {
+        Some(v) => v
+        None => {
+          errors.push("pointer_press missing positive seq")
+          continue
+        }
+      }
+      if seq <= last_seq {
+        errors.push(
+          "pointer_press seq did not strictly increase: got \{seq}, last \{last_seq}",
+        )
+      } else {
+        last_seq = seq
+      }
+      if !saw_initial_frame {
+        errors.push("pointer_press observed before initial frame")
+      } else {
+        saw_pointer = true
+      }
+    } else if line.has_prefix("GPUI_X11_SMOKE resized ") {
+      let win = extract_kv(line, "window").unwrap_or("")
+      if expected_window == "" || win != expected_window {
+        errors.push("resized belongs to unexpected window '\{win}'")
+        continue
+      }
+      let seq = match parse_positive_int32(extract_kv(line, "seq")) {
+        Some(v) => v
+        None => {
+          errors.push("resized missing positive seq")
+          continue
+        }
+      }
+      if seq <= last_seq {
+        errors.push(
+          "resized seq did not strictly increase: got \{seq}, last \{last_seq}",
+        )
+      } else {
+        last_seq = seq
+      }
+      let w = match parse_positive_int32(extract_kv(line, "width")) {
+        Some(v) => v
+        None => {
+          errors.push("resized has missing or non-positive width")
+          continue
+        }
+      }
+      let h = match parse_positive_int32(extract_kv(line, "height")) {
+        Some(v) => v
+        None => {
+          errors.push("resized has missing or non-positive height")
+          continue
+        }
+      }
+      if w != initial_width || h != initial_height {
+        if !saw_pointer {
+          errors.push("resize observed before pointer_press")
+        }
+        saw_resize = true
+        resized_width = w
+        resized_height = h
+        resize_min_gen = last_gen + 1
+      }
+    } else if line.has_prefix("GPUI_X11_SMOKE key ") {
+      let win = extract_kv(line, "window").unwrap_or("")
+      if expected_window == "" || win != expected_window {
+        errors.push("key event belongs to unexpected window '\{win}'")
+        continue
+      }
+      let seq = match parse_positive_int32(extract_kv(line, "seq")) {
+        Some(v) => v
+        None => {
+          errors.push("key missing positive seq")
+          continue
+        }
+      }
+      if seq <= last_seq {
+        errors.push(
+          "key seq did not strictly increase: got \{seq}, last \{last_seq}",
+        )
+      } else {
+        last_seq = seq
+      }
+      if line.contains(" character=") {
+        if !saw_post_resize_frame {
+          errors.push("character key observed before post-resize frame")
+        } else {
+          saw_char_key = true
+        }
+      } else if line.has_suffix(" escape") {
+        if !saw_char_key {
+          errors.push("escape observed before character key")
+        } else {
+          saw_escape = true
+        }
+      }
+    } else if line.has_prefix("GPUI_X11_SMOKE exited ") {
+      let win = extract_kv(line, "window").unwrap_or("")
+      if expected_window == "" || win != expected_window {
+        errors.push("exited belongs to unexpected window '\{win}'")
+      } else if !saw_escape {
+        errors.push("premature exit before escape key")
+      } else {
+        saw_exit = true
+      }
+    }
+  }
+
+  if expected_window == "" {
+    errors.push("missing GPUI_X11_SMOKE started event")
+  }
+  if !saw_initial_frame {
+    errors.push("missing initial completed frame at initial dimensions")
+  }
+  if !saw_pointer {
+    errors.push("missing pointer_press event")
+  }
+  if !saw_resize {
+    errors.push("missing resize to updated dimensions")
+  }
+  if !saw_post_resize_frame {
+    errors.push("missing post-resize completed frame at updated dimensions")
+  }
+  if !saw_char_key {
+    errors.push("missing character key event")
+  }
+  if !saw_escape {
+    errors.push("missing escape key event")
+  }
+  if !saw_exit {
+    errors.push("missing GPUI_X11_SMOKE exited line")
+  }
+
+  {
+    expected_window,
+    initial_width,
+    initial_height,
+    resized_width,
+    resized_height,
+    errors,
+  }
+}
+
+///|
+fn run_self_tests() -> Unit {
+  let mut cases = 0
+
+  // Case 1: Valid sequence with old in-flight frame + resize + Busy + old completion + new submit + new completion.
+  let valid_log =
+    #|GPUI_X11_SMOKE started window=1 width=480 height=280
+    #|GPUI_X11_SMOKE presented window=1 gen=1 width=480 height=280
+    #|GPUI_X11_SMOKE frame window=1 seq=1 completed=1 gen=1 width=480 height=280
+    #|GPUI_X11_SMOKE pointer_press window=1 seq=2 x=60 y=62
+    #|GPUI_X11_SMOKE presented window=1 gen=2 width=480 height=280
+    #|GPUI_X11_SMOKE resized window=1 seq=3 width=640 height=360
+    #|GPUI_X11_SMOKE busy window=1 width=640 height=360
+    #|GPUI_X11_SMOKE frame window=1 seq=4 completed=2 gen=2 width=480 height=280
+    #|GPUI_X11_SMOKE presented window=1 gen=3 width=640 height=360
+    #|GPUI_X11_SMOKE frame window=1 seq=5 completed=3 gen=3 width=640 height=360
+    #|GPUI_X11_SMOKE key window=1 seq=6 character=x
+    #|GPUI_X11_SMOKE key window=1 seq=7 escape
+    #|GPUI_X11_SMOKE exited window=1 frames=3
+  let ok_res = verify_smoke_log(valid_log, 0, 0)
+  if ok_res.errors.length() != 0 {
+    abort("case 1 failed: " + ok_res.errors.join("; "))
+  }
+  cases += 1
+
+  // Case 2: Valid log with non-contiguous strictly increasing seq (gaps from unlogged events like PointerMoved/Wake).
+  let gapped_seq_log =
+    #|GPUI_X11_SMOKE started window=1 width=480 height=280
+    #|GPUI_X11_SMOKE presented window=1 gen=1 width=480 height=280
+    #|GPUI_X11_SMOKE frame window=1 seq=2 completed=1 gen=1 width=480 height=280
+    #|GPUI_X11_SMOKE pointer_press window=1 seq=7 x=60 y=62
+    #|GPUI_X11_SMOKE resized window=1 seq=11 width=640 height=360
+    #|GPUI_X11_SMOKE presented window=1 gen=2 width=640 height=360
+    #|GPUI_X11_SMOKE frame window=1 seq=15 completed=2 gen=2 width=640 height=360
+    #|GPUI_X11_SMOKE key window=1 seq=20 character=x
+    #|GPUI_X11_SMOKE key window=1 seq=24 escape
+    #|GPUI_X11_SMOKE exited window=1 frames=2
+  let gapped_res = verify_smoke_log(gapped_seq_log, 0, 0)
+  if gapped_res.errors.length() != 0 {
+    abort("case 2 failed: " + gapped_res.errors.join("; "))
+  }
+  cases += 1
+
+  // Case 3: Negative — delayed old frame after resize WITHOUT a post-resize submit/completion must FAIL.
+  let no_new_submit_log =
+    #|GPUI_X11_SMOKE started window=1 width=480 height=280
+    #|GPUI_X11_SMOKE presented window=1 gen=1 width=480 height=280
+    #|GPUI_X11_SMOKE frame window=1 seq=1 completed=1 gen=1 width=480 height=280
+    #|GPUI_X11_SMOKE pointer_press window=1 seq=2 x=60 y=62
+    #|GPUI_X11_SMOKE presented window=1 gen=2 width=480 height=280
+    #|GPUI_X11_SMOKE resized window=1 seq=3 width=640 height=360
+    #|GPUI_X11_SMOKE frame window=1 seq=4 completed=2 gen=2 width=480 height=280
+    #|GPUI_X11_SMOKE key window=1 seq=5 character=x
+    #|GPUI_X11_SMOKE key window=1 seq=6 escape
+    #|GPUI_X11_SMOKE exited window=1 frames=2
+  if verify_smoke_log(no_new_submit_log, 0, 0).errors.length() == 0 {
+    abort("case 3 should fail without post-resize submit/completion")
+  }
+  cases += 1
+
+  // Case 4: Negative — duplicate seq must FAIL.
+  let dup_seq_log =
+    #|GPUI_X11_SMOKE started window=1 width=480 height=280
+    #|GPUI_X11_SMOKE presented window=1 gen=1 width=480 height=280
+    #|GPUI_X11_SMOKE frame window=1 seq=1 completed=1 gen=1 width=480 height=280
+    #|GPUI_X11_SMOKE pointer_press window=1 seq=1 x=60 y=62
+    #|GPUI_X11_SMOKE resized window=1 seq=3 width=640 height=360
+    #|GPUI_X11_SMOKE presented window=1 gen=2 width=640 height=360
+    #|GPUI_X11_SMOKE frame window=1 seq=4 completed=2 gen=2 width=640 height=360
+    #|GPUI_X11_SMOKE key window=1 seq=5 character=x
+    #|GPUI_X11_SMOKE key window=1 seq=6 escape
+    #|GPUI_X11_SMOKE exited window=1 frames=2
+  if verify_smoke_log(dup_seq_log, 0, 0).errors.length() == 0 {
+    abort("case 4 should fail on duplicate seq")
+  }
+  cases += 1
+
+  // Case 5: Negative — regressing seq must FAIL.
+  let regress_seq_log =
+    #|GPUI_X11_SMOKE started window=1 width=480 height=280
+    #|GPUI_X11_SMOKE presented window=1 gen=1 width=480 height=280
+    #|GPUI_X11_SMOKE frame window=1 seq=5 completed=1 gen=1 width=480 height=280
+    #|GPUI_X11_SMOKE pointer_press window=1 seq=4 x=60 y=62
+    #|GPUI_X11_SMOKE resized window=1 seq=6 width=640 height=360
+    #|GPUI_X11_SMOKE presented window=1 gen=2 width=640 height=360
+    #|GPUI_X11_SMOKE frame window=1 seq=7 completed=2 gen=2 width=640 height=360
+    #|GPUI_X11_SMOKE key window=1 seq=8 character=x
+    #|GPUI_X11_SMOKE key window=1 seq=9 escape
+    #|GPUI_X11_SMOKE exited window=1 frames=2
+  if verify_smoke_log(regress_seq_log, 0, 0).errors.length() == 0 {
+    abort("case 5 should fail on regressing seq")
+  }
+  cases += 1
+
+  // Case 6: Negative — missing required field (completed) must FAIL.
+  let missing_field_log =
+    #|GPUI_X11_SMOKE started window=1 width=480 height=280
+    #|GPUI_X11_SMOKE presented window=1 gen=1 width=480 height=280
+    #|GPUI_X11_SMOKE frame window=1 seq=1 gen=1 width=480 height=280
+    #|GPUI_X11_SMOKE pointer_press window=1 seq=2 x=60 y=62
+    #|GPUI_X11_SMOKE resized window=1 seq=3 width=640 height=360
+    #|GPUI_X11_SMOKE presented window=1 gen=2 width=640 height=360
+    #|GPUI_X11_SMOKE frame window=1 seq=4 completed=2 gen=2 width=640 height=360
+    #|GPUI_X11_SMOKE key window=1 seq=5 character=x
+    #|GPUI_X11_SMOKE key window=1 seq=6 escape
+    #|GPUI_X11_SMOKE exited window=1 frames=2
+  if verify_smoke_log(missing_field_log, 0, 0).errors.length() == 0 {
+    abort("case 6 should fail on missing completed field")
+  }
+  cases += 1
+
+  // Case 7: Negative — window ID change must FAIL.
+  let wrong_win_log =
+    #|GPUI_X11_SMOKE started window=1 width=480 height=280
+    #|GPUI_X11_SMOKE presented window=1 gen=1 width=480 height=280
+    #|GPUI_X11_SMOKE frame window=1 seq=1 completed=1 gen=1 width=480 height=280
+    #|GPUI_X11_SMOKE pointer_press window=1 seq=2 x=60 y=62
+    #|GPUI_X11_SMOKE resized window=1 seq=3 width=640 height=360
+    #|GPUI_X11_SMOKE presented window=1 gen=2 width=640 height=360
+    #|GPUI_X11_SMOKE frame window=1 seq=4 completed=2 gen=2 width=640 height=360
+    #|GPUI_X11_SMOKE key window=99 seq=5 character=x
+    #|GPUI_X11_SMOKE key window=1 seq=6 escape
+    #|GPUI_X11_SMOKE exited window=1 frames=2
+  if verify_smoke_log(wrong_win_log, 0, 0).errors.length() == 0 {
+    abort("case 7 should fail on window ID change")
+  }
+  cases += 1
+
+  // Case 8: Negative — non-positive dimensions must FAIL.
+  let zero_dim_log =
+    #|GPUI_X11_SMOKE started window=1 width=480 height=280
+    #|GPUI_X11_SMOKE presented window=1 gen=1 width=480 height=280
+    #|GPUI_X11_SMOKE frame window=1 seq=1 completed=1 gen=1 width=480 height=280
+    #|GPUI_X11_SMOKE pointer_press window=1 seq=2 x=60 y=62
+    #|GPUI_X11_SMOKE resized window=1 seq=3 width=0 height=360
+    #|GPUI_X11_SMOKE presented window=1 gen=2 width=640 height=360
+    #|GPUI_X11_SMOKE frame window=1 seq=4 completed=2 gen=2 width=640 height=360
+    #|GPUI_X11_SMOKE key window=1 seq=5 character=x
+    #|GPUI_X11_SMOKE key window=1 seq=6 escape
+    #|GPUI_X11_SMOKE exited window=1 frames=2
+  if verify_smoke_log(zero_dim_log, 0, 0).errors.length() == 0 {
+    abort("case 8 should fail on non-positive dims")
+  }
+  cases += 1
+
+  // Case 9: Negative — same-size-only resize must FAIL.
+  let same_size_log =
+    #|GPUI_X11_SMOKE started window=1 width=480 height=280
+    #|GPUI_X11_SMOKE presented window=1 gen=1 width=480 height=280
+    #|GPUI_X11_SMOKE frame window=1 seq=1 completed=1 gen=1 width=480 height=280
+    #|GPUI_X11_SMOKE pointer_press window=1 seq=2 x=60 y=62
+    #|GPUI_X11_SMOKE resized window=1 seq=3 width=480 height=280
+    #|GPUI_X11_SMOKE presented window=1 gen=2 width=480 height=280
+    #|GPUI_X11_SMOKE frame window=1 seq=4 completed=2 gen=2 width=480 height=280
+    #|GPUI_X11_SMOKE key window=1 seq=5 character=x
+    #|GPUI_X11_SMOKE key window=1 seq=6 escape
+    #|GPUI_X11_SMOKE exited window=1 frames=2
+  if verify_smoke_log(same_size_log, 0, 0).errors.length() == 0 {
+    abort("case 9 should fail on same-size-only resize")
+  }
+  cases += 1
+
+  // Case 10: Negative — premature exit before Escape must FAIL.
+  let premature_exit_log =
+    #|GPUI_X11_SMOKE started window=1 width=480 height=280
+    #|GPUI_X11_SMOKE presented window=1 gen=1 width=480 height=280
+    #|GPUI_X11_SMOKE frame window=1 seq=1 completed=1 gen=1 width=480 height=280
+    #|GPUI_X11_SMOKE exited window=1 frames=1
+  if verify_smoke_log(premature_exit_log, 0, 0).errors.length() == 0 {
+    abort("case 10 should fail on premature exit")
+  }
+  cases += 1
+
+  // Case 11: Negative — input after exit must FAIL.
+  let post_exit_log =
+    #|GPUI_X11_SMOKE started window=1 width=480 height=280
+    #|GPUI_X11_SMOKE presented window=1 gen=1 width=480 height=280
+    #|GPUI_X11_SMOKE frame window=1 seq=1 completed=1 gen=1 width=480 height=280
+    #|GPUI_X11_SMOKE pointer_press window=1 seq=2 x=60 y=62
+    #|GPUI_X11_SMOKE resized window=1 seq=3 width=640 height=360
+    #|GPUI_X11_SMOKE presented window=1 gen=2 width=640 height=360
+    #|GPUI_X11_SMOKE frame window=1 seq=4 completed=2 gen=2 width=640 height=360
+    #|GPUI_X11_SMOKE key window=1 seq=5 character=x
+    #|GPUI_X11_SMOKE key window=1 seq=6 escape
+    #|GPUI_X11_SMOKE exited window=1 frames=2
+    #|GPUI_X11_SMOKE key window=1 seq=7 character=z
+  if verify_smoke_log(post_exit_log, 0, 0).errors.length() == 0 {
+    abort("case 11 should fail on post-exit input")
+  }
+  cases += 1
+
+  // Case 12: Negative — non-zero exit code must FAIL.
+  if verify_smoke_log(valid_log, 1, 0).errors.length() == 0 {
+    abort("case 12 should fail on non-zero exit code")
+  }
+  cases += 1
+
+  // Case 13: Negative — leftover process count > 0 must FAIL.
+  if verify_smoke_log(valid_log, 0, 1).errors.length() == 0 {
+    abort("case 13 should fail on leftover processes")
+  }
+  cases += 1
+
+  println("X11_SMOKE_VERIFIER_SELF_TEST_PASS cases=" + cases.to_string())
+}
+
+///|
+fn main {
+  let args = @env.args()
+  if args.length() >= 2 && args[1] == "--self-test" {
+    run_self_tests()
+    return
+  }
+  let mut log_path : String? = None
+  let mut exit_code : Int32? = None
+  let mut leftover : Int32? = None
+  let mut i = 1
+  while i < args.length() {
+    match args[i] {
+      "--log" => {
+        if i + 1 >= args.length() {
+          abort("missing value for --log")
+        }
+        log_path = Some(args[i + 1])
+        i += 2
+      }
+      "--exit-code" => {
+        if i + 1 >= args.length() {
+          abort("missing value for --exit-code")
+        }
+        exit_code = parse_int32(args[i + 1])
+        if exit_code is None {
+          abort("invalid integer for --exit-code: " + args[i + 1])
+        }
+        i += 2
+      }
+      "--leftover" => {
+        if i + 1 >= args.length() {
+          abort("missing value for --leftover")
+        }
+        leftover = parse_int32(args[i + 1])
+        if leftover is None {
+          abort("invalid integer for --leftover: " + args[i + 1])
+        }
+        i += 2
+      }
+      other => abort("unknown argument: " + other)
+    }
+  }
+  let path = match log_path {
+    Some(p) => p
+    None =>
+      abort(
+        "usage: moon run scripts/verify_x11_smoke.mbtx -- --log <file> --exit-code <N> --leftover <N>",
+      )
+  }
+  let ec = match exit_code {
+    Some(v) => v
+    None =>
+      abort(
+        "missing required --exit-code <N> (refusing to assume 0)",
+      )
+  }
+  let lo = match leftover {
+    Some(v) => v
+    None =>
+      abort(
+        "missing required --leftover <N> (refusing to assume 0)",
+      )
+  }
+  let log_text = @fs.read_file_to_string(path) catch {
+    _ => abort("failed to read \{path}")
+  }
+  let summary = verify_smoke_log(log_text, ec, lo)
+  if summary.errors.length() > 0 {
+    for err in summary.errors {
+      println("FAIL: " + err)
+    }
+    abort("X11 smoke verification failed")
+  }
+  println(
+    "X11_SMOKE_VERIFIER_PASS window=\{summary.expected_window} initial=\{summary.initial_width}x\{summary.initial_height} resized=\{summary.resized_width}x\{summary.resized_height} exit_code=\{ec} leftover=\{lo}",
+  )
+}

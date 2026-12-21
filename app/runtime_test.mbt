@@ -323,3 +323,73 @@ test "runtime applies idle repaint requests" {
   assert_true(outcome.reason() == @app.MaxTicks)
   assert_eq(outcome.frames(), 2)
 }
+
+///|
+test "run_window coalesces Busy repaints and resumes on FrameCompleted without aborting" {
+  let backend = @testing.ScriptedBackend::new(160.0, 90.0, 1.0).unwrap()
+  backend.set_busy_until_frame_completed(true)
+  let view = TestView::new()
+  view.repaint_events = true
+  view.close_on_close = true
+  // Input arrives before FrameCompleted: second present hits Busy, then
+  // another input arrives (coalesced), then FrameCompleted unlocks redraw.
+  let key_a = @primitives.KeyPressed(
+    key=@primitives.Character("a"),
+    modifiers=@primitives.Modifiers::none(),
+    repeat=false,
+  )
+  let key_b = @primitives.KeyPressed(
+    key=@primitives.Character("b"),
+    modifiers=@primitives.Modifiers::none(),
+    repeat=false,
+  )
+  ignore(backend.enqueue(@platform.Input(key_a), 1.0).unwrap())
+  ignore(backend.enqueue(@platform.Input(key_b), 1.0).unwrap())
+  ignore(backend.enqueue(@platform.FrameCompleted, 1.0).unwrap())
+  ignore(backend.enqueue(@platform.CloseRequested, 1.0).unwrap())
+
+  let outcome = @app.run_window(
+    backend,
+    backend.window(),
+    view,
+    max_ticks=Some(30),
+  ).unwrap()
+  assert_true(outcome.reason() == @app.Destroyed)
+  // Initial frame + 1 coalesced redraw after FrameCompleted = 2 successful presents.
+  assert_eq(outcome.frames(), 2)
+  assert_eq(view.presents_seen.val, 2)
+  assert_eq(backend.present_count(), 2)
+  // Busy happened once (no synchronous spin-retry while waiting for FrameCompleted).
+  assert_eq(backend.busy_rejection_count_for(backend.window()), 1)
+}
+
+///|
+test "run_window resumes Busy redraw on next tick when backend lacks FrameScheduling" {
+  let backend = @testing.ScriptedBackend::new(160.0, 90.0, 1.0).unwrap()
+  backend.set_frame_scheduling_supported(false)
+  backend.fail_next_present(
+    @diagnostics.FrameworkError::new(
+      @diagnostics.Busy,
+      "present",
+      subsystem="app-test",
+      backend="scripted-backend",
+    ),
+  )
+  let view = TestView::new()
+  view.close_on_close = true
+  // Even without FrameCompleted, yielding to next_event allows the next tick to present.
+  ignore(backend.enqueue(@platform.Wake, 1.0).unwrap())
+  ignore(backend.enqueue(@platform.CloseRequested, 1.0).unwrap())
+
+  let outcome = @app.run_window(
+    backend,
+    backend.window(),
+    view,
+    max_ticks=Some(20),
+  ).unwrap()
+  assert_true(outcome.reason() == @app.Destroyed)
+  assert_eq(outcome.frames(), 1)
+  assert_eq(view.presents_seen.val, 1)
+  assert_eq(backend.present_count(), 1)
+  assert_eq(backend.busy_rejection_count_for(backend.window()), 1)
+}

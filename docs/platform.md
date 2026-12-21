@@ -1,6 +1,61 @@
 # Platform boundary contract
 
-Portable packages (`primitives/`, `core/`, `layout/`, `scene/`, `element/`, `app/`, `capability/`, `mcp/`) must remain free of OS handles and FFI (`scripts/lint_invariants.mbtx`). Native backends live in `platform/*`, `ubuntu/`, `x11/`, and `windows/`.
+Portable packages (`primitives/`, `core/`, `layout/`, `scene/`, `element/`, `app/`, `capability/`, `mcp/`) must remain free of OS handles and FFI (`scripts/lint_invariants.mbtx`). Native backends live in `platform/*`, `ubuntu/`, `x11/`, `headless_egl/`, and `windows/`.
+
+## Runtime backpressure, multi-window, and recovery contract
+
+Portable event loops in `app/` (`run_window`, `run_windows`, `run_window_with_recovery`, `run_windows_with_recovery`, and `MultiWindowRecoveryRuntime`) treat `PlatformError::Busy` as non-fatal presentation backpressure rather than a fatal abort:
+
+- When `Backend::present` returns `Err(Busy)`, the window keeps its dirty state pending instead of tearing down the loop, and `Busy` never increments renderer-recovery failure counts.
+- If the backend declares `Capability::FrameScheduling`, the window waits for `PlatformEvent::FrameCompleted(id)` before re-presenting.
+- If the backend does not declare `Capability::FrameScheduling`, the window yields to `Backend::next_event` and clears the wait flag on the next event or timeout instead of spinning.
+- `app::run_windows` keeps its strict fail-fast error contract on non-`Busy` present failures while isolating per-window dirty state, `Busy` backpressure, monotonic sequences, and close/destroy lifecycles.
+- `app::run_windows_with_recovery` and `app::MultiWindowRecoveryRuntime` provide opt-in multi-window recovery sharing `RendererRecovery`:
+  - `RecoveryScope::Surface(window_id)` isolates `SurfaceLost` to the affected window so sibling windows continue receiving input and presenting frames.
+  - `RecoveryScope::SharedDevice(live_window_ids)` coordinates `DeviceLost` across all live (non-closing, non-destroyed) windows on the shared backend, invoking device recreation and GPU image/texture re-upload once per attempt under the bounded backoff/deadline policy.
+  - Closing or destroyed windows are never revived during automatic or explicit recovery (`restart_surface_recovery` / `restart_device_recovery`).
+- **Non-blocking host event-loop integration (e.g. `emoon`)**: construct `MultiWindowRecoveryRuntime::new(backend, windows)` and pump one bounded step per host tick via `runtime.step(backend, recover_fn, now_ms_fn, on_renderer_state=..., timeout_ms=0)`, interleaving host I/O between `PumpStep::Running` ticks until `PumpStep::Completed(outcome)`:
+
+```moonbit
+let runtime = @app.MultiWindowRecoveryRuntime::new(backend, windows)
+// Inside the host's external tick (e.g. emoon / libuv poll loop):
+match runtime.step(
+  backend,
+  recover_fn,
+  now_ms_fn,
+  on_renderer_state=on_state,
+  timeout_ms=0,
+) {
+  @app.PumpStep::Running => () // yield back to host I/O
+  @app.PumpStep::Completed(outcome) => handle_exit(outcome)
+}
+```
+
+- **Downstream provenance (`f4ah6o/gpui@0.10.10` vs. PR `#318` candidate)**: published `f4ah6o/gpui@0.10.10` does **not** yet include the PR `#318` additions (`MultiWindowRecoveryRuntime`, `PumpStep`, `RecoveryScope`, `run_windows_with_recovery`, `Busy` backpressure handling, X11 Xvfb smoke workflow, or strict artifact-backed evidence verification). Downstream consumers such as `emoon` should record both the `moon.mod.json` version and the tested source commit SHA until PR `#318` is merged and published.
+
+## Linux vs macOS native host capability matrix
+
+| Capability | `x11/` (Linux X11 + EGL/GLES2) | `headless_egl/` (Linux displayless EGL/GLES2) | `ubuntu/` (Linux GTK4/GL) | `platform/macos/` (macOS Metal + CoreText) |
+| --- | --- | --- | --- | --- |
+| `create_window` signature | `(width: Int32, height: Int32, title: String, visible~ : Bool = true)` | `(width: Int32, height: Int32, title: String, visible~ : Bool = true)` | `(width: Int32, height: Int32, title: String)` | `(title: String, width: Double, height: Double)` |
+| Multi-window (`WindowId`) | Supported | Supported | Supported | Supported |
+| Visibility & unfocused show | `visible~` + `Host::set_visible(win, bool)` | `visible~` + `Host::set_visible(win, bool)` (offscreen state) | Always visible on create (no `set_visible`) | `Host::start_background()` + `Host::show_window_unfocused(win)` (older dylib returns typed error) |
+| Window control | `set_title`, `set_size(Int32, Int32)`, `wake`, `request_close`, `destroy_window` | `set_title`, `set_size(Int32, Int32)`, `wake`, `request_close`, `destroy_window` | `set_title`, `set_size(Int32, Int32)`, `wake`, `request_close`, `destroy_window` | `set_title`, `set_size(Double, Double)`, `wake`, `request_close`, `destroy_window` |
+| `present_and_capture` (RGBA8 readback) | Supported | Supported | Supported | Supported (feature level 6, drawable required) |
+| `StyledTextRun` measurement/render | Pango/Cairo (`platform/linux_text`) | Pango/Cairo (`platform/linux_text`) | Pango/Cairo (`platform/linux_text`) | CoreText (`platform/macos_text`) |
+| `Busy` / `FrameCompleted` backpressure | Handled in `app/` | Handled in `app/` | Handled in `app/` | Handled in `app/` |
+| Scene transport | Private flat records | Private flat records | Private flat records | Canonical schema-1 JSON (levels 4–6) |
+
+## Cross-repository integration evidence (`integration-evidence.json`)
+
+To coordinate verification across `gpui.mbt`, `node.mbt`, `nodecute`, and `emoon`, `scripts/emit_integration_evidence.mbtx` emits and JSON-validates a `schemaVersion: 1` report interoperable with `emoon`'s `scripts/integration_evidence.mjs` (`validateIntegrationEvidence`):
+
+- Required metadata: 40-char lowercase hex `sourceSha` (read from `.git/HEAD` unless overridden), explicit `measured` boolean, `dirty` boolean (requiring a 64-char SHA-256 `diffDigest` when `true`), `os` (`linux` / `darwin`), `arch` (`x64` / `arm64`, normalizing `amd64` → `x64`), `toolchain` JSON object (`--toolchain-kv key=value`), non-empty `profile`, and real artifact byte sizes and SHA-256 digests (`--artifact <path>`).
+- Required check IDs for `gpui.mbt`:
+  - `gpui.window.lifecycle`: multi-window, visibility, close lifecycle, `Busy` backpressure, and recovery checks.
+  - `gpui.scene.readback`: `present_and_capture` RGBA8 readback and scene feature level verification.
+  - `gpui.text.ime`: monotonic host sequence ordering, `StaleWindow` / `StaleEpoch` rejection, and styled text measurement.
+- Strict artifact-backed verification: `scripts/emit_integration_evidence.mbtx` separates output formatting from `verify_measured_check`. When `--measured` is set, every `PASS` check must reference at least one real, non-empty, hashed artifact inside `--artifact-root` (path traversal such as `../` is rejected) whose contents contain check-specific proof markers (`X11_SMOKE_VERIFIER_PASS` + `exit_code=0` + `leftover=0` or `MACOS_LIFECYCLE_PASS` for `gpui.window.lifecycle`; `READBACK_PASS` for `gpui.scene.readback`; `IME_VERIFIER_PASS` for `gpui.text.ime`). Synthetic self-tests, 0-byte files, and swapped logs are rejected, and checks without dedicated verification remain `NOT_RUN`.
 
 ## macOS Metal scene extensions
 
