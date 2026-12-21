@@ -427,13 +427,15 @@ fn layout_flex_tree_with_root_sizing(
       match flex_tree_root_bounds(root_size, root_style, root_sizing) {
         Err(error) => Err(error)
         Ok(root_bounds) => {
+          let tree_index = build_flex_tree_index(nodes)
           let output : Array[TreeLayoutBox] = []
           let overflow = Ref(
             flex_tree_root_exceeds_offer(root_bounds, root_size, root_sizing),
           )
           match
             layout_tree_children(
-              root_id, root_bounds, root_style, nodes, output, overflow, 0, device_grid,
+              root_id, root_bounds, root_style, tree_index, output, overflow, 0,
+              device_grid,
             ) {
             Err(error) => Err(error)
             Ok(_) =>
@@ -585,10 +587,12 @@ fn layout_flex_tree_with_device_scale_and_root_sizing(
                 if root_bounds != raw_root {
                   before_edge_snap.push((layout.root_id, raw_root))
                 }
-                let precision_ids = intrinsic_percent_precision_ids(
-                  root_id,
-                  Some(root_style.direction),
-                  nodes,
+                let precision_ids = intrinsic_percent_precision_set(
+                  intrinsic_percent_precision_ids(
+                    root_id,
+                    Some(root_style.direction),
+                    nodes,
+                  ),
                 )
                 let items : Array[TreeLayoutBox] = []
                 for item in layout.items {
@@ -819,17 +823,15 @@ fn layout_tree_children(
   parent_id : UInt64,
   parent_bounds : @primitives.Rect,
   style : FlexTreeStyle,
-  nodes : Array[FlexTreeNode],
+  tree_index : FlexTreeIndex,
   output : Array[TreeLayoutBox],
   overflow : Ref[Bool],
   depth : Int32,
   device_grid : Bool,
 ) -> Result[Unit, TreeLayoutError] {
-  let direct_nodes : Array[FlexTreeNode] = []
-  for node in nodes {
-    if node.parent == parent_id {
-      direct_nodes.push(node)
-    }
+  let direct_nodes = match tree_index.children_by_parent.get(parent_id) {
+    Some(children) => children
+    None => []
   }
   if direct_nodes.length() == 0 {
     Ok(())
@@ -844,7 +846,7 @@ fn layout_tree_children(
       Err(error) => Err(Flex(error))
       Ok(container) =>
         match
-          measure_direct_items(direct_nodes, style.direction, nodes, depth) {
+          measure_direct_items(direct_nodes, style.direction, tree_index, depth) {
           Err(error) => Err(error)
           Ok(direct_items) =>
             match
@@ -887,9 +889,8 @@ fn layout_tree_children(
                         bounds,
                         overflow: child_box.overflow(),
                       })
-                      let has_children = tree_has_direct_children(
+                      let has_children = tree_index.children_by_parent.contains(
                         node.id(),
-                        nodes,
                       )
                       if has_children {
                         match node.children_style {
@@ -900,7 +901,7 @@ fn layout_tree_children(
                                 node.id(),
                                 bounds,
                                 child_style,
-                                nodes,
+                                tree_index,
                                 output,
                                 overflow,
                                 depth + 1,
