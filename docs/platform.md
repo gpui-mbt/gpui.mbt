@@ -55,7 +55,11 @@ To coordinate verification across `gpui.mbt`, `node.mbt`, `nodecute`, and `emoon
   - `gpui.window.lifecycle`: multi-window, visibility, close lifecycle, `Busy` backpressure, and recovery checks.
   - `gpui.scene.readback`: `present_and_capture` RGBA8 readback and scene feature level verification.
   - `gpui.text.ime`: monotonic host sequence ordering, `StaleWindow` / `StaleEpoch` rejection, and styled text measurement.
-- Strict artifact-backed verification: `scripts/emit_integration_evidence.mbtx` separates output formatting from `verify_measured_check`. When `--measured` is set, every `PASS` check must reference at least one real, non-empty, hashed artifact inside `--artifact-root` (path traversal such as `../` is rejected) whose contents contain check-specific proof markers (`X11_SMOKE_VERIFIER_PASS` + `exit_code=0` + `leftover=0` or `MACOS_LIFECYCLE_PASS` for `gpui.window.lifecycle`; `READBACK_PASS` for `gpui.scene.readback`; `IME_VERIFIER_PASS` for `gpui.text.ime`). Synthetic self-tests, 0-byte files, and swapped logs are rejected, and checks without dedicated verification remain `NOT_RUN`.
+- Strict artifact-backed verification: `scripts/emit_integration_evidence.mbtx` separates output formatting from `verify_measured_check`. When `--measured` is set, every `PASS` check must reference at least one real, non-empty, hashed artifact inside `--artifact-root` (path traversal such as `../` is rejected) whose contents contain a check-specific structured proof line — exact marker at line start with required measured fields, not a substring anywhere in prose:
+  - `gpui.window.lifecycle`: `X11_SMOKE_VERIFIER_PASS ... exit_code=0 leftover=0 sha=<sourceSha>` (or `MACOS_LIFECYCLE_PASS`).
+  - `gpui.scene.readback`: `READBACK_PASS ... initial=220x140 updated=220x140 resized=280x180 negative=6 exit_code=0 leftover=0 sha=<sourceSha>` from the real Xvfb/Mesa `present_and_capture` verifier, including its six rejected negative buffers.
+  - `gpui.text.ime`: `IME_VERIFIER_PASS sha=<sourceSha> ... packages=6 ... scope=...x11-no-ime-session... real_physical_ime=NOT_RUN` from the deterministic adapter/protocol/X11-wire verifier; real physical-keyboard IME remains `NOT_RUN` because the X11 backend has no XIM/TextInput ingress.
+  Synthetic self-tests, 0-byte files, failure text quoting a marker, modified measurements, swapped logs, and proofs from another source SHA are rejected, and checks without dedicated verification remain `NOT_RUN`.
 
 ## macOS Metal scene extensions
 

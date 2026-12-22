@@ -724,6 +724,10 @@ def validate_runtime_dependencies(root: Path) -> list[str]:
         "examples/x11_smoke": {
             "x11", "platform", "diagnostics", "primitives", "scene",
         },
+        # Real Xvfb/Mesa present_and_capture readback verification executable.
+        "examples/x11_readback": {
+            "x11", "platform", "diagnostics", "primitives", "scene",
+        },
         # The Ubuntu button fixture owns its portable semantic projection; its
         # native executable remains a leaf above that headless fixture.
         "examples/ubuntu_button/fixture": {

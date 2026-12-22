@@ -9,9 +9,15 @@ moon test --target js
 moon run scripts/lint_invariants.mbtx
 python3 scripts/check_contracts.py
 moon run scripts/verify_x11_smoke.mbtx -- --self-test
+moon run scripts/verify_x11_readback.mbtx -- --self-test
+moon run scripts/verify_ime.mbtx -- --self-test
 moon run scripts/emit_integration_evidence.mbtx -- --self-test
 bash scripts/run_x11_smoke_xvfb.sh --self-test-proc
+bash scripts/run_x11_readback_xvfb.sh _build/x11-readback
+bash scripts/run_ime_verifier.sh _build/ime-verifier
 ```
+
+`run_x11_readback_xvfb.sh` emits a source-SHA-bound `READBACK_PASS` only after real Xvfb/Mesa `present_and_capture` checks succeed. `run_ime_verifier.sh` emits `IME_VERIFIER_PASS` for deterministic adapter/Ubuntu-protocol/X11-wire tests with `real_physical_ime=NOT_RUN`; the X11 backend does not yet implement an OS IME/XIM text-session ingress, so physical-keyboard IME remains unqualified.
 
 ## Integration Evidence (`integration-evidence.json` v1)
 

@@ -418,16 +418,23 @@ fn verify_measured_check(
             (
               proof_kv(line, "window"),
               proof_kv(line, "initial"),
+              proof_kv(line, "updated"),
               proof_kv(line, "resized"),
+              proof_kv(line, "negative"),
               proof_kv(line, "exit_code"),
               proof_kv(line, "leftover"),
               proof_kv(line, "sha"),
             ) {
-            (Some(window), Some(initial), Some(resized), Some("0"), Some("0"), Some(value)) =>
-              window.length() > 0 &&
-              initial.length() > 0 &&
-              resized.length() > 0 &&
-              value == source_sha
+            (
+              Some(window),
+              Some("220x140"),
+              Some("220x140"),
+              Some("280x180"),
+              Some("6"),
+              Some("0"),
+              Some("0"),
+              Some(value),
+            ) => window.length() > 0 && value == source_sha
             _ => false
           }
         None => false
@@ -450,10 +457,9 @@ fn verify_measured_check(
               proof_kv(line, "scope"),
               proof_kv(line, "real_physical_ime"),
             ) {
-            (Some(value), Some(packages), Some(scope), Some(real)) =>
+            (Some(value), Some("6"), Some(scope), Some(real)) =>
               value == source_sha &&
-              packages.length() > 0 &&
-              scope.length() > 0 &&
+              scope.contains("x11-no-ime-session") &&
               real == "NOT_RUN"
             _ => false
           }
@@ -1099,6 +1105,253 @@ fn run_self_test() -> Unit {
     ) {
     Err(_) => passed += 1
     Ok(_) => abort("case 11 should reject path traversal in artifact name")
+  }
+
+  // Case 12: Accept structured lifecycle, readback, and IME proof artifacts for this SHA.
+  let other_sha = "0000000000000000000000000000000000000001"
+  let readback_proof = "READBACK_PASS window=1 window2=2 initial=220x140 initial_bytes=123200 updated=220x140 updated_bytes=123200 resized=280x180 resized_bytes=201600 second=180x120 second_bytes=86400 negative=6 exit_code=0 leftover=0 sha=" + sha
+  let ime_proof = "IME_VERIFIER_PASS sha=" + sha + " dirty=false packages=6 cases_recorded=106 scope=adapter-deterministic+ubuntu-protocol-decoder+x11-no-ime-session+x11-direct-text-commit real_physical_ime=NOT_RUN"
+  let three_checks : Array[CheckEntry] = [
+    {
+      id: "gpui.window.lifecycle",
+      status: "PASS",
+      detail: "x11 smoke",
+      evidence: "verifier-result.txt",
+    },
+    {
+      id: "gpui.scene.readback",
+      status: "PASS",
+      detail: "x11 readback",
+      evidence: "readback-verifier-result.txt",
+    },
+    {
+      id: "gpui.text.ime",
+      status: "PASS",
+      detail: "ime deterministic",
+      evidence: "ime-verifier-result.txt",
+    },
+  ]
+  let three_art : Array[ArtifactEntry] = [
+    {
+      name: "verifier-result.txt",
+      sha256: abc_hash,
+      bytes: lifecycle_proof.length(),
+      content: lifecycle_proof,
+    },
+    {
+      name: "readback-verifier-result.txt",
+      sha256: abc_hash,
+      bytes: readback_proof.length(),
+      content: readback_proof,
+    },
+    {
+      name: "ime-verifier-result.txt",
+      sha256: abc_hash,
+      bytes: ime_proof.length(),
+      content: ime_proof,
+    },
+  ]
+  match
+    render_evidence_json(
+      sha, false, None, true, "linux", "x64", tc, "x11-egl", deps, three_art,
+      three_checks,
+    ) {
+    Ok(doc) =>
+      if !doc.contains("\"id\": \"gpui.scene.readback\"") ||
+        !doc.contains("\"id\": \"gpui.text.ime\"") {
+        abort("case 12 missing readback/ime checks")
+      } else {
+        passed += 1
+      }
+    Err(err) => abort("case 12 failed: " + err)
+  }
+
+  // Case 13: Reject a failure explanation that quotes READBACK_PASS and its fields.
+  let quoted_readback : Array[ArtifactEntry] = [
+    {
+      name: "verifier-result.txt",
+      sha256: abc_hash,
+      bytes: lifecycle_proof.length(),
+      content: lifecycle_proof,
+    },
+    {
+      name: "readback-verifier-result.txt",
+      sha256: abc_hash,
+      bytes: readback_proof.length() + 8,
+      content: "FAIL: expected " + readback_proof,
+    },
+    three_art[2],
+  ]
+  match
+    render_evidence_json(
+      sha, false, None, true, "linux", "x64", tc, "x11-egl", deps,
+      quoted_readback, three_checks,
+    ) {
+    Err(_) => passed += 1
+    Ok(_) => abort("case 13 should reject failure text quoting READBACK_PASS")
+  }
+
+  // Case 14: Reject readback evidence produced for a different source SHA.
+  let other_run_readback : Array[ArtifactEntry] = [
+    three_art[0],
+    {
+      name: "readback-verifier-result.txt",
+      sha256: abc_hash,
+      bytes: readback_proof.length(),
+      content: readback_proof.replace_all(old=sha, new=other_sha),
+    },
+    three_art[2],
+  ]
+  match
+    render_evidence_json(
+      sha, false, None, true, "linux", "x64", tc, "x11-egl", deps,
+      other_run_readback, three_checks,
+    ) {
+    Err(_) => passed += 1
+    Ok(_) => abort("case 14 should reject readback evidence from another run SHA")
+  }
+
+  // Case 15: Reject a modified readback record (wrong resized dimensions).
+  let modified_readback : Array[ArtifactEntry] = [
+    three_art[0],
+    {
+      name: "readback-verifier-result.txt",
+      sha256: abc_hash,
+      bytes: readback_proof.length(),
+      content: readback_proof.replace_all(old="resized=280x180", new="resized=640x360"),
+    },
+    three_art[2],
+  ]
+  match
+    render_evidence_json(
+      sha, false, None, true, "linux", "x64", tc, "x11-egl", deps,
+      modified_readback, three_checks,
+    ) {
+    Err(_) => passed += 1
+    Ok(_) => abort("case 15 should reject modified readback measurements")
+  }
+
+  // Case 16: Reject swapped logs (IME check pointing at the readback artifact).
+  let swapped_ime_art : Array[ArtifactEntry] = [
+    three_art[0],
+    three_art[1],
+    {
+      name: "ime-verifier-result.txt",
+      sha256: abc_hash,
+      bytes: readback_proof.length(),
+      content: readback_proof,
+    },
+  ]
+  match
+    render_evidence_json(
+      sha, false, None, true, "linux", "x64", tc, "x11-egl", deps,
+      swapped_ime_art, three_checks,
+    ) {
+    Err(_) => passed += 1
+    Ok(_) => abort("case 16 should reject swapped readback log for gpui.text.ime")
+  }
+
+  // Case 17: Reject an IME proof that overclaims real physical IME.
+  let overclaim_ime : Array[ArtifactEntry] = [
+    three_art[0],
+    three_art[1],
+    {
+      name: "ime-verifier-result.txt",
+      sha256: abc_hash,
+      bytes: ime_proof.length(),
+      content: ime_proof.replace_all(
+        old="real_physical_ime=NOT_RUN",
+        new="real_physical_ime=PASS",
+      ),
+    },
+  ]
+  match
+    render_evidence_json(
+      sha, false, None, true, "linux", "x64", tc, "x11-egl", deps,
+      overclaim_ime, three_checks,
+    ) {
+    Err(_) => passed += 1
+    Ok(_) => abort("case 17 should reject real_physical_ime=PASS overclaim")
+  }
+
+  // Case 18: Reject IME evidence from a different run SHA.
+  let other_run_ime : Array[ArtifactEntry] = [
+    three_art[0],
+    three_art[1],
+    {
+      name: "ime-verifier-result.txt",
+      sha256: abc_hash,
+      bytes: ime_proof.length(),
+      content: ime_proof.replace_all(old=sha, new=other_sha),
+    },
+  ]
+  match
+    render_evidence_json(
+      sha, false, None, true, "linux", "x64", tc, "x11-egl", deps,
+      other_run_ime, three_checks,
+    ) {
+    Err(_) => passed += 1
+    Ok(_) => abort("case 18 should reject IME evidence from another run SHA")
+  }
+
+  // Case 19: Reject lifecycle failure text quoting the success marker.
+  let quoted_lifecycle : Array[ArtifactEntry] = [
+    {
+      name: "verifier-result.txt",
+      sha256: abc_hash,
+      bytes: lifecycle_proof.length() + 8,
+      content: "FAIL: expected " + lifecycle_proof,
+    },
+    three_art[1],
+    three_art[2],
+  ]
+  match
+    render_evidence_json(
+      sha, false, None, true, "linux", "x64", tc, "x11-egl", deps,
+      quoted_lifecycle, three_checks,
+    ) {
+    Err(_) => passed += 1
+    Ok(_) => abort("case 19 should reject failure text quoting lifecycle marker")
+  }
+
+  // Case 20: Reject lifecycle proof from a different run SHA.
+  let other_run_lifecycle : Array[ArtifactEntry] = [
+    {
+      name: "verifier-result.txt",
+      sha256: abc_hash,
+      bytes: lifecycle_proof.length(),
+      content: lifecycle_proof.replace_all(old=sha, new=other_sha),
+    },
+    three_art[1],
+    three_art[2],
+  ]
+  match
+    render_evidence_json(
+      sha, false, None, true, "linux", "x64", tc, "x11-egl", deps,
+      other_run_lifecycle, three_checks,
+    ) {
+    Err(_) => passed += 1
+    Ok(_) => abort("case 20 should reject lifecycle evidence from another run SHA")
+  }
+
+  // Case 21: Reject a success-marker line missing required measured fields.
+  let incomplete_readback : Array[ArtifactEntry] = [
+    three_art[0],
+    {
+      name: "readback-verifier-result.txt",
+      sha256: abc_hash,
+      bytes: 48,
+      content: "READBACK_PASS window=1 exit_code=0 leftover=0 sha=" + sha,
+    },
+    three_art[2],
+  ]
+  match
+    render_evidence_json(
+      sha, false, None, true, "linux", "x64", tc, "x11-egl", deps,
+      incomplete_readback, three_checks,
+    ) {
+    Err(_) => passed += 1
+    Ok(_) => abort("case 21 should reject READBACK_PASS missing measured fields")
   }
 
   println("INTEGRATION_EVIDENCE_SELF_TEST_PASS cases=" + passed.to_string())
