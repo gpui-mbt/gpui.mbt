@@ -63,7 +63,9 @@ def _sample_report(
         "target": "native",
         "samples": 30,
         "warmup": warmup,
-        "measurement_status": MOD._compute_measurement_status(workloads),
+        "measurement_status": MOD._compute_measurement_status(
+            workloads, samples=30, warmup=warmup
+        ),
         "workloads": workloads,
     }
 
@@ -261,6 +263,200 @@ class RunBenchmarksTest(unittest.TestCase):
             self.assertEqual(report["measurement_status"], "incomplete")
             self.assertEqual(report["baseline_status"], "incomparable")
             self.assertTrue(len(report["comparison_errors"]) > 0)
+
+    def test_summarize_requires_checksum_and_warmup(self):
+        base = {
+            "workload": "layout.large_tree",
+            "warmup": 5,
+            "samples_ns": [100 + i for i in range(30)],
+            "checksum": 7,
+        }
+        missing_checksum = dict(base)
+        del missing_checksum["checksum"]
+        with self.assertRaisesRegex(ValueError, "missing integer checksum"):
+            MOD.summarize_workload(missing_checksum)
+        missing_warmup = dict(base)
+        del missing_warmup["warmup"]
+        with self.assertRaisesRegex(ValueError, "missing warmup count"):
+            MOD.summarize_workload(missing_warmup)
+        for bad in (None, True, "7"):
+            invalid = dict(base)
+            invalid["checksum"] = bad
+            with self.assertRaisesRegex(ValueError, "invalid checksum"):
+                MOD.summarize_workload(invalid)
+
+    def test_build_report_checks_requested_samples_warmup_and_positive_samples(self):
+        def raw_workloads(count, warmup, zero=False, omit_checksum=False):
+            workloads = {}
+            for index, name in enumerate(MOD.EXPECTED_WORKLOADS):
+                samples = [0] * count if zero else [1000 + i for i in range(count)]
+                payload = {
+                    "workload": name,
+                    "warmup": warmup,
+                    "samples_ns": samples,
+                }
+                if not omit_checksum:
+                    payload["checksum"] = 100 + index
+                workloads[name] = MOD.summarize_workload(payload)
+            return workloads
+
+        # 30 actual samples with warmup=1 cannot satisfy a 40-sample, 5-warmup request.
+        mismatch = MOD.build_report(
+            raw_workloads(30, 1), samples=40, warmup=5
+        )
+        self.assertEqual(mismatch["measurement_status"], "incomplete")
+
+        # Sample count matches, but the recorded warmup does not match the request.
+        warmup_mismatch = MOD.build_report(
+            raw_workloads(30, 1), samples=30, warmup=5
+        )
+        self.assertEqual(warmup_mismatch["measurement_status"], "incomplete")
+
+        # A correct measured report is complete.
+        correct = MOD.build_report(raw_workloads(30, 5), samples=30, warmup=5)
+        self.assertEqual(correct["measurement_status"], "complete")
+        forty = MOD.build_report(raw_workloads(40, 5), samples=40, warmup=5)
+        self.assertEqual(forty["measurement_status"], "complete")
+
+        # All-zero durations (zero clock resolution) are not a complete measurement.
+        zero = MOD.build_report(raw_workloads(30, 5, zero=True), samples=30, warmup=5)
+        self.assertEqual(zero["measurement_status"], "incomplete")
+
+        # Missing checksum is rejected as an input error before building a report.
+        with self.assertRaisesRegex(ValueError, "missing integer checksum"):
+            raw_workloads(30, 5, omit_checksum=True)
+        no_checksum = raw_workloads(30, 5)
+        del no_checksum["layout.large_tree"]["checksum"]
+        missing = MOD.build_report(no_checksum, samples=30, warmup=5)
+        self.assertEqual(missing["measurement_status"], "incomplete")
+
+        # Short diagnostic runs remain possible but stay visibly incomplete.
+        short = MOD.build_report(raw_workloads(10, 5), samples=10, warmup=5)
+        self.assertEqual(short["measurement_status"], "incomplete")
+
+    def test_zero_resolution_current_never_counts_as_improvement(self):
+        base = _sample_report()
+        base["workloads"]["layout.large_tree"] = MOD.summarize_workload(
+            {
+                "workload": "layout.large_tree",
+                "warmup": 5,
+                "samples_ns": [1000] * 30,
+                "checksum": base["workloads"]["layout.large_tree"]["checksum"],
+            }
+        )
+        current = copy.deepcopy(base)
+        for name in MOD.EXPECTED_WORKLOADS:
+            current["workloads"][name] = MOD.summarize_workload(
+                {
+                    "workload": name,
+                    "warmup": 5,
+                    "samples_ns": [0] * 30,
+                    "checksum": base["workloads"][name]["checksum"],
+                }
+            )
+        current["measurement_status"] = "complete"
+        status, rows, errs = MOD.compare_against_baseline(current, base)
+        self.assertEqual(status, "incomparable")
+        self.assertFalse(any(row.get("status") == "pass" for row in rows))
+        self.assertTrue(
+            any("positive p50_ns and p95_ns" in e for e in errs)
+        )
+        self.assertTrue(any(row["status"] == "invalid_samples" for row in rows))
+
+        # Baseline zero resolution is equally incomparable.
+        zero_base = copy.deepcopy(base)
+        for name in MOD.EXPECTED_WORKLOADS:
+            zero_base["workloads"][name] = MOD.summarize_workload(
+                {
+                    "workload": name,
+                    "warmup": 5,
+                    "samples_ns": [0] * 30,
+                    "checksum": base["workloads"][name]["checksum"],
+                }
+            )
+        status_base, _, errs_base = MOD.compare_against_baseline(base, zero_base)
+        self.assertEqual(status_base, "incomparable")
+        self.assertTrue(any("positive p50_ns and p95_ns" in e for e in errs_base))
+
+    def test_baseline_side_parameter_and_missing_checksum_mismatches(self):
+        base = _sample_report()
+        current = _sample_report()
+
+        # Baseline report claims 40 samples while each workload has 30.
+        wrong_count = copy.deepcopy(base)
+        wrong_count["samples"] = 40
+        status, _, errs = MOD.compare_against_baseline(current, wrong_count)
+        self.assertEqual(status, "incomparable")
+        self.assertTrue(any("sample count mismatch" in e for e in errs))
+
+        # Baseline report claims warmup=5 while workloads recorded warmup=1.
+        wrong_warmup = copy.deepcopy(base)
+        for entry in wrong_warmup["workloads"].values():
+            entry["warmup"] = 1
+        status_w, _, errs_w = MOD.compare_against_baseline(current, wrong_warmup)
+        self.assertEqual(status_w, "incomparable")
+        self.assertTrue(any("warmup mismatch" in e for e in errs_w))
+
+        # Baseline workload missing its checksum cannot compare.
+        missing_checksum = copy.deepcopy(base)
+        del missing_checksum["workloads"]["layout.large_tree"]["checksum"]
+        status_c, _, errs_c = MOD.compare_against_baseline(current, missing_checksum)
+        self.assertEqual(status_c, "incomparable")
+        self.assertTrue(any("missing valid integer checksum" in e for e in errs_c))
+
+        # Baseline all-zero sample data cannot compare.
+        zero_base = copy.deepcopy(base)
+        for name in MOD.EXPECTED_WORKLOADS:
+            zero_base["workloads"][name] = MOD.summarize_workload(
+                {
+                    "workload": name,
+                    "warmup": 5,
+                    "samples_ns": [0] * 30,
+                    "checksum": base["workloads"][name]["checksum"],
+                }
+            )
+        status_z, _, errs_z = MOD.compare_against_baseline(current, zero_base)
+        self.assertEqual(status_z, "incomparable")
+        self.assertTrue(any("positive p50_ns and p95_ns" in e for e in errs_z))
+
+    def test_main_reports_missing_checksum_and_malformed_output_as_input_error(self):
+        report = _sample_report()
+        lines = []
+        for name, entry in report["workloads"].items():
+            payload = {
+                "workload": name,
+                "warmup": entry["warmup"],
+                "samples_ns": entry["samples_ns"],
+            }
+            if name != "layout.large_tree":
+                payload["checksum"] = entry["checksum"]
+            lines.append(json.dumps(payload))
+        with tempfile.TemporaryDirectory() as tmp:
+            out_path = Path(tmp) / "out.json"
+            stderr = io.StringIO()
+            with (
+                mock.patch.object(
+                    MOD, "invoke_benchmark_binary", return_value="\n".join(lines)
+                ),
+                contextlib.redirect_stderr(stderr),
+            ):
+                rc = MOD.main(["--output", str(out_path)])
+            self.assertEqual(rc, 2)
+            self.assertIn("missing integer checksum", stderr.getvalue())
+            self.assertFalse(out_path.exists())
+
+            stderr2 = io.StringIO()
+            with (
+                mock.patch.object(
+                    MOD,
+                    "invoke_benchmark_binary",
+                    return_value='{"workload":"layout.large_tree", bad json}',
+                ),
+                contextlib.redirect_stderr(stderr2),
+            ):
+                rc2 = MOD.main(["--output", str(out_path)])
+            self.assertEqual(rc2, 2)
+            self.assertIn("benchmark output error", stderr2.getvalue())
 
     def test_main_returns_zero_on_pass_and_nonzero_on_regression(self):
         base = _sample_report()

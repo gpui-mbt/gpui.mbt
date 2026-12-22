@@ -321,9 +321,36 @@ fn describe_artifact(
 }
 
 ///|
+fn proof_kv(line : String, key : String) -> String? {
+  let prefix = key + "="
+  for token_view in line.split(" ") {
+    let token = token_view.to_owned()
+    if token.has_prefix(prefix) {
+      return Some(token[prefix.length():].to_owned())
+    }
+  }
+  None
+}
+
+///|
+/// Find a proof record that begins a line with the exact marker and, when more
+/// fields follow, a space. A failure explanation that merely quotes the marker
+/// in prose (even at line start) lacks the required key=value fields below.
+fn structured_proof_line(content : String, marker : String) -> String? {
+  for raw_line in content.split("\n") {
+    let line = trim_ascii(raw_line.to_owned())
+    if line == marker || line.has_prefix(marker + " ") {
+      return Some(line)
+    }
+  }
+  None
+}
+
+///|
 fn verify_measured_check(
   check : CheckEntry,
   artifacts : Array[ArtifactEntry],
+  source_sha : String,
 ) -> Result[Unit, String] {
   if check.status != "PASS" {
     return Ok(())
@@ -363,34 +390,83 @@ fn verify_measured_check(
   }
   match check.id {
     "gpui.window.lifecycle" => {
-      let x11_ok = art.content.contains("X11_SMOKE_VERIFIER_PASS") &&
-        art.content.contains("exit_code=0") &&
-        art.content.contains("leftover=0")
-      let macos_ok = art.content.contains("MACOS_LIFECYCLE_PASS")
+      let x11_ok = match
+        structured_proof_line(art.content, "X11_SMOKE_VERIFIER_PASS") {
+        Some(line) =>
+          proof_kv(line, "exit_code") == Some("0") &&
+          proof_kv(line, "leftover") == Some("0") &&
+          proof_kv(line, "sha") == Some(source_sha)
+        None => false
+      }
+      let macos_ok = match
+        structured_proof_line(art.content, "MACOS_LIFECYCLE_PASS") {
+        Some(_) => true
+        None => false
+      }
       if !x11_ok && !macos_ok {
         return Err(
           "measured PASS check 'gpui.window.lifecycle' evidence '" +
           ev +
-          "' lacks verified lifecycle pass marker",
+          "' lacks verified structured lifecycle proof for this source sha",
         )
       }
     }
-    "gpui.scene.readback" =>
-      if !art.content.contains("READBACK_PASS") {
+    "gpui.scene.readback" => {
+      let ok = match structured_proof_line(art.content, "READBACK_PASS") {
+        Some(line) =>
+          match
+            (
+              proof_kv(line, "window"),
+              proof_kv(line, "initial"),
+              proof_kv(line, "resized"),
+              proof_kv(line, "exit_code"),
+              proof_kv(line, "leftover"),
+              proof_kv(line, "sha"),
+            ) {
+            (Some(window), Some(initial), Some(resized), Some("0"), Some("0"), Some(value)) =>
+              window.length() > 0 &&
+              initial.length() > 0 &&
+              resized.length() > 0 &&
+              value == source_sha
+            _ => false
+          }
+        None => false
+      }
+      if !ok {
         return Err(
           "measured PASS check 'gpui.scene.readback' evidence '" +
           ev +
-          "' lacks READBACK_PASS proof marker",
+          "' lacks structured READBACK_PASS proof for this source sha",
         )
       }
-    "gpui.text.ime" =>
-      if !art.content.contains("IME_VERIFIER_PASS") {
+    }
+    "gpui.text.ime" => {
+      let ok = match structured_proof_line(art.content, "IME_VERIFIER_PASS") {
+        Some(line) =>
+          match
+            (
+              proof_kv(line, "sha"),
+              proof_kv(line, "packages"),
+              proof_kv(line, "scope"),
+              proof_kv(line, "real_physical_ime"),
+            ) {
+            (Some(value), Some(packages), Some(scope), Some(real)) =>
+              value == source_sha &&
+              packages.length() > 0 &&
+              scope.length() > 0 &&
+              real == "NOT_RUN"
+            _ => false
+          }
+        None => false
+      }
+      if !ok {
         return Err(
           "measured PASS check 'gpui.text.ime' evidence '" +
           ev +
-          "' lacks IME_VERIFIER_PASS proof marker",
+          "' lacks structured IME_VERIFIER_PASS proof for this source sha and honest NOT_RUN real-IME scope",
         )
       }
+    }
     _ => ()
   }
   Ok(())
@@ -485,7 +561,7 @@ fn render_evidence_json(
     if c.status == "PASS" {
       has_pass = true
       if measured {
-        match verify_measured_check(c, artifacts) {
+        match verify_measured_check(c, artifacts, source_sha) {
           Ok(_) => ()
           Err(err) => return Err(err)
         }
@@ -865,7 +941,7 @@ fn run_self_test() -> Unit {
   }
 
   // Case 7: Accept measured=true PASS with matching verified artifact + toolchain
-  let lifecycle_proof = "X11_SMOKE_VERIFIER_PASS window=1 initial=480x280 resized=640x360 exit_code=0 leftover=0"
+  let lifecycle_proof = "X11_SMOKE_VERIFIER_PASS window=1 initial=480x280 resized=640x360 exit_code=0 leftover=0 sha=" + sha
   let valid_art : Array[ArtifactEntry] = [
     {
       name: "verifier-result.txt",

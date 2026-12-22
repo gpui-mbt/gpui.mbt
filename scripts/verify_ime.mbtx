@@ -1,0 +1,603 @@
+----
+import {
+  "moonbitlang/core/env",
+  "moonbitlang/x/fs",
+}
+----
+
+///|
+struct ImeSummary {
+  errors : Array[String]
+  sha : String
+  dirty : String
+  package_count : Int
+  case_count : Int
+}
+
+///|
+fn iv_kv(line : String, key : String) -> String? {
+  let prefix = key + "="
+  for token_view in line.split(" ") {
+    let token = token_view.to_owned()
+    if token.has_prefix(prefix) {
+      return Some(token[prefix.length():].to_owned())
+    }
+  }
+  None
+}
+
+///|
+fn iv_parse_int(raw : String) -> Int? {
+  if raw.length() == 0 {
+    return None
+  }
+  let mut acc = 0
+  for ch in raw {
+    let code = ch.to_int()
+    if code < 48 || code > 57 {
+      return None
+    }
+    acc = acc * 10 + (code - 48)
+  }
+  Some(acc)
+}
+
+///|
+fn iv_is_sha40(raw : String) -> Bool {
+  if raw.length() != 40 {
+    return false
+  }
+  for ch in raw {
+    let code = ch.to_int()
+    let digit = (code >= 48 && code <= 57) ||
+      (code >= 97 && code <= 102)
+    if !digit {
+      return false
+    }
+  }
+  true
+}
+
+///|
+/// Verify deterministic IME test results and the explicit scope statement.
+/// `IME_VERIFIER_PASS` is only emitted when every required package/test ran
+/// green, the target SHA matches, and the scope line honestly marks real
+/// physical-keyboard IME as NOT_RUN (X11 has no OS IME ingress).
+fn verify_ime_results(
+  text : String,
+  expected_sha : String,
+  expected_dirty : String,
+) -> ImeSummary {
+  let errors : Array[String] = []
+  let mut sha = ""
+  let mut dirty = ""
+  let mut saw_env = false
+  let mut saw_scope = false
+  let mut package_count = 0
+  let mut case_count = 0
+  let tests : Map[String, Bool] = Map([])
+  let cases : Map[String, Bool] = Map([])
+  let required_cases : Array[(String, String)] = [
+    (
+      "f4ah6o/gpui/text_adapter",
+      "preedit, commit and cancel reach the field in order",
+    ),
+    (
+      "f4ah6o/gpui/text_adapter",
+      "stale window and epoch are rejected before the document changes",
+    ),
+    (
+      "f4ah6o/gpui/text_adapter",
+      "focus loss ends the transport and geometry republishes the caret",
+    ),
+    (
+      "f4ah6o/gpui/text_adapter",
+      "commit duplicates and older host observations do not edit or republish",
+    ),
+    (
+      "f4ah6o/gpui/text_adapter",
+      "the start of a UTF-16 preedit is a valid caret position",
+    ),
+    (
+      "f4ah6o/gpui/text_adapter",
+      "direct commit while idle inserts text and preserves subsequent composition",
+    ),
+    (
+      "f4ah6o/gpui/text",
+      "begin keeps the original directional selection and marks the target",
+    ),
+    (
+      "f4ah6o/gpui/text",
+      "updates replace the original target and rebase directional UTF-16 selection",
+    ),
+    (
+      "f4ah6o/gpui/text",
+      "commit replaces the original range with final text and deletes on empty text",
+    ),
+    (
+      "f4ah6o/gpui/text",
+      "cancel restores exact original text and backward selection",
+    ),
+    (
+      "f4ah6o/gpui/text",
+      "UTF-16 and UTF-8 offset bridge preserves exact scalar boundaries",
+    ),
+    (
+      "f4ah6o/gpui/text_host",
+      "text input state preserves the committed document and optional preedit",
+    ),
+    (
+      "f4ah6o/gpui/text_host",
+      "text input host owns the session epoch and ordered events",
+    ),
+    (
+      "f4ah6o/gpui/text_host",
+      "text host queue owns one epoch and orders observations",
+    ),
+    (
+      "f4ah6o/gpui/text_host",
+      "text host queue rejects stale and duplicate operations",
+    ),
+    (
+      "f4ah6o/gpui/text_host",
+      "text host queue bounds parking and survives cancel",
+    ),
+    (
+      "f4ah6o/gpui/text_session",
+      "directional repeated Japanese previews commit once with original history",
+    ),
+    (
+      "f4ah6o/gpui/text_session",
+      "empty preview retains composition and cancellation restores direction and redo",
+    ),
+    (
+      "f4ah6o/gpui/text_session",
+      "strict UTF8 directional conversion keeps emoji endpoints and rejects malformed input",
+    ),
+    (
+      "f4ah6o/gpui/text_session",
+      "observed cancel precedes blur and pending tokens reject foreign completion",
+    ),
+    (
+      "f4ah6o/gpui/text_session",
+      "insert applies only while idle and rejects active composition",
+    ),
+    (
+      "f4ah6o/gpui/ubuntu",
+      "IME preedit converts exact UTF-8 boundaries to UTF-16",
+    ),
+    (
+      "f4ah6o/gpui/ubuntu",
+      "IME commit keeps signed surrounding and postinsert coordinates exact",
+    ),
+    (
+      "f4ah6o/gpui/ubuntu",
+      "IME preedit rejects cursor and style interiors of UTF-8 scalars",
+    ),
+    (
+      "f4ah6o/gpui/ubuntu",
+      "IME ingress retains ordinary event representation and rejects stale editor slots",
+    ),
+    (
+      "f4ah6o/gpui/ubuntu",
+      "IME reader honors native status and one dispatch budget",
+    ),
+    (
+      "f4ah6o/gpui/ubuntu",
+      "IME reader skips only valid unmapped ordinary keys then delivers empty commit",
+    ),
+    (
+      "f4ah6o/gpui/x11",
+      "X11 wire preserves physical key repeat and copied direct UTF8",
+    ),
+    (
+      "f4ah6o/gpui/x11",
+      "X11 explicitly excludes IME and accepts portable logical dimensions",
+    ),
+    (
+      "f4ah6o/gpui/x11",
+      "X11 maps renderer completion and terminal window records",
+    ),
+  ]
+  let required_packages : Array[String] = [
+    "f4ah6o/gpui/text_adapter",
+    "f4ah6o/gpui/text",
+    "f4ah6o/gpui/text_host",
+    "f4ah6o/gpui/text_session",
+    "f4ah6o/gpui/ubuntu",
+    "f4ah6o/gpui/x11",
+  ]
+
+  for raw_line in text.split("\n") {
+    let line = raw_line.trim().to_owned()
+    if line.length() == 0 {
+      continue
+    }
+    if line.has_prefix("IME_VERIFIER_PASS") ||
+      (line.contains("IME_VERIFIER_PASS") && !line.has_prefix("IME_RESULT")) {
+      errors.push("success marker quoted in input results: " + line)
+      continue
+    }
+    if line.has_prefix("IME_ENV ") {
+      if saw_env {
+        errors.push("duplicate IME_ENV line")
+      }
+      saw_env = true
+      let line_sha = iv_kv(line, "sha").unwrap_or("")
+      dirty = iv_kv(line, "dirty").unwrap_or("")
+      if !iv_is_sha40(line_sha) {
+        errors.push("invalid IME_ENV sha: " + line_sha)
+      } else {
+        sha = line_sha
+      }
+      if dirty != "true" && dirty != "false" {
+        errors.push("invalid IME_ENV dirty: " + dirty)
+      }
+    } else if line.has_prefix("IME_SCOPE ") {
+      if saw_scope {
+        errors.push("duplicate IME_SCOPE line")
+      }
+      saw_scope = true
+      let adapter = iv_kv(line, "adapter").unwrap_or("")
+      let ubuntu = iv_kv(line, "ubuntu_ime").unwrap_or("")
+      let x11_session = iv_kv(line, "x11_ime_session").unwrap_or("")
+      let x11_direct = iv_kv(line, "x11_direct_text").unwrap_or("")
+      let real = iv_kv(line, "real_physical_ime").unwrap_or("")
+      if adapter != "deterministic" || ubuntu != "deterministic" {
+        errors.push("IME_SCOPE adapter/ubuntu scope must be deterministic")
+      }
+      if x11_session != "unsupported" {
+        errors.push("IME_SCOPE must state x11_ime_session=unsupported")
+      }
+      if x11_direct != "tested" {
+        errors.push("IME_SCOPE must state x11_direct_text=tested")
+      }
+      if real != "NOT_RUN" {
+        errors.push(
+          "IME_SCOPE must not claim real physical IME PASS without an OS ingress (got " +
+          real +
+          ")",
+        )
+      }
+    } else if line.has_prefix("IME_TEST ") {
+      package_count += 1
+      let pkg = iv_kv(line, "package").unwrap_or("")
+      let status = iv_kv(line, "status").unwrap_or("")
+      let exit_code = iv_kv(line, "exit_code").unwrap_or("")
+      let total = iv_parse_int(iv_kv(line, "total").unwrap_or(""))
+      let passed = iv_parse_int(iv_kv(line, "passed").unwrap_or(""))
+      let failed = iv_parse_int(iv_kv(line, "failed").unwrap_or(""))
+      if pkg == "" {
+        errors.push("IME_TEST missing package")
+      } else {
+        tests.set(pkg, true)
+      }
+      if status != "PASS" {
+        errors.push("IME_TEST non-PASS status for " + pkg + ": " + status)
+      }
+      if exit_code != "0" {
+        errors.push("IME_TEST non-zero exit for " + pkg + ": " + exit_code)
+      }
+      match (total, passed, failed) {
+        (Some(t), Some(p), Some(f)) =>
+          if t <= 0 || p != t || f != 0 {
+            errors.push(
+              "IME_TEST totals mismatch for " +
+              pkg +
+              ": total=" +
+              t.to_string() +
+              " passed=" +
+              p.to_string() +
+              " failed=" +
+              f.to_string(),
+            )
+          }
+        _ => errors.push("IME_TEST missing totals for " + pkg)
+      }
+    } else if line.has_prefix("IME_CASE ") {
+      case_count += 1
+      let pkg = iv_kv(line, "package").unwrap_or("")
+      let status = iv_kv(line, "status").unwrap_or("")
+      let name = match line.find("\"") {
+        Some(start) =>
+          match line[start + 1:].find("\"") {
+            Some(len) => line[start + 1:start + 1 + len].to_owned()
+            None => ""
+          }
+        None => ""
+      }
+      if name == "" {
+        errors.push("IME_CASE missing quoted name: " + line)
+      } else if status != "PASS" {
+        errors.push("IME_CASE non-PASS: " + pkg + " :: " + name)
+      } else {
+        cases.set(pkg + " :: " + name, true)
+      }
+    } else if line.has_prefix("IME_RESULT ") {
+      // Final verifier output line, if present in a combined log.
+      if !line.has_prefix("IME_RESULT OK") {
+        errors.push("IME_RESULT failure line present: " + line)
+      }
+    } else {
+      errors.push("unknown IME result record: " + line)
+    }
+  }
+
+  if !saw_env {
+    errors.push("missing IME_ENV line")
+  } else if sha != "" && sha != expected_sha {
+    errors.push(
+      "results sha=" + sha + " does not match expected source sha=" + expected_sha,
+    )
+  }
+  if saw_env && dirty != expected_dirty {
+    errors.push("dirty flag mismatch: results=" + dirty + " expected=" + expected_dirty)
+  }
+  if !saw_scope {
+    errors.push("missing IME_SCOPE line")
+  }
+  for pkg in required_packages {
+    if !tests.contains(pkg) {
+      errors.push("missing IME_TEST package: " + pkg)
+    }
+  }
+  for entry in required_cases {
+    let key = entry.0 + " :: " + entry.1
+    if !cases.contains(key) {
+      errors.push("missing passing IME case: " + key)
+    }
+  }
+  { errors, sha, dirty, package_count, case_count }
+}
+
+///|
+fn iv_sample_results() -> String {
+  let text =
+    #|IME_ENV sha=0123456789abcdef0123456789abcdef01234567 dirty=false
+    #|IME_SCOPE adapter=deterministic ubuntu_ime=deterministic x11_ime_session=unsupported x11_direct_text=tested real_physical_ime=NOT_RUN
+    #|IME_TEST package=f4ah6o/gpui/text_adapter exit_code=0 total=17 passed=17 failed=0 status=PASS
+    #|IME_CASE package=f4ah6o/gpui/text_adapter name="preedit, commit and cancel reach the field in order" status=PASS
+    #|IME_CASE package=f4ah6o/gpui/text_adapter name="stale window and epoch are rejected before the document changes" status=PASS
+    #|IME_CASE package=f4ah6o/gpui/text_adapter name="focus loss ends the transport and geometry republishes the caret" status=PASS
+    #|IME_CASE package=f4ah6o/gpui/text_adapter name="commit duplicates and older host observations do not edit or republish" status=PASS
+    #|IME_CASE package=f4ah6o/gpui/text_adapter name="the start of a UTF-16 preedit is a valid caret position" status=PASS
+    #|IME_CASE package=f4ah6o/gpui/text_adapter name="direct commit while idle inserts text and preserves subsequent composition" status=PASS
+    #|IME_TEST package=f4ah6o/gpui/text exit_code=0 total=22 passed=22 failed=0 status=PASS
+    #|IME_CASE package=f4ah6o/gpui/text name="begin keeps the original directional selection and marks the target" status=PASS
+    #|IME_CASE package=f4ah6o/gpui/text name="updates replace the original target and rebase directional UTF-16 selection" status=PASS
+    #|IME_CASE package=f4ah6o/gpui/text name="commit replaces the original range with final text and deletes on empty text" status=PASS
+    #|IME_CASE package=f4ah6o/gpui/text name="cancel restores exact original text and backward selection" status=PASS
+    #|IME_CASE package=f4ah6o/gpui/text name="UTF-16 and UTF-8 offset bridge preserves exact scalar boundaries" status=PASS
+    #|IME_TEST package=f4ah6o/gpui/text_host exit_code=0 total=9 passed=9 failed=0 status=PASS
+    #|IME_CASE package=f4ah6o/gpui/text_host name="text input state preserves the committed document and optional preedit" status=PASS
+    #|IME_CASE package=f4ah6o/gpui/text_host name="text input host owns the session epoch and ordered events" status=PASS
+    #|IME_CASE package=f4ah6o/gpui/text_host name="text host queue owns one epoch and orders observations" status=PASS
+    #|IME_CASE package=f4ah6o/gpui/text_host name="text host queue rejects stale and duplicate operations" status=PASS
+    #|IME_CASE package=f4ah6o/gpui/text_host name="text host queue bounds parking and survives cancel" status=PASS
+    #|IME_TEST package=f4ah6o/gpui/text_session exit_code=0 total=27 passed=27 failed=0 status=PASS
+    #|IME_CASE package=f4ah6o/gpui/text_session name="directional repeated Japanese previews commit once with original history" status=PASS
+    #|IME_CASE package=f4ah6o/gpui/text_session name="empty preview retains composition and cancellation restores direction and redo" status=PASS
+    #|IME_CASE package=f4ah6o/gpui/text_session name="strict UTF8 directional conversion keeps emoji endpoints and rejects malformed input" status=PASS
+    #|IME_CASE package=f4ah6o/gpui/text_session name="observed cancel precedes blur and pending tokens reject foreign completion" status=PASS
+    #|IME_CASE package=f4ah6o/gpui/text_session name="insert applies only while idle and rejects active composition" status=PASS
+    #|IME_TEST package=f4ah6o/gpui/ubuntu exit_code=0 total=21 passed=21 failed=0 status=PASS
+    #|IME_CASE package=f4ah6o/gpui/ubuntu name="IME preedit converts exact UTF-8 boundaries to UTF-16" status=PASS
+    #|IME_CASE package=f4ah6o/gpui/ubuntu name="IME commit keeps signed surrounding and postinsert coordinates exact" status=PASS
+    #|IME_CASE package=f4ah6o/gpui/ubuntu name="IME preedit rejects cursor and style interiors of UTF-8 scalars" status=PASS
+    #|IME_CASE package=f4ah6o/gpui/ubuntu name="IME ingress retains ordinary event representation and rejects stale editor slots" status=PASS
+    #|IME_CASE package=f4ah6o/gpui/ubuntu name="IME reader honors native status and one dispatch budget" status=PASS
+    #|IME_CASE package=f4ah6o/gpui/ubuntu name="IME reader skips only valid unmapped ordinary keys then delivers empty commit" status=PASS
+    #|IME_TEST package=f4ah6o/gpui/x11 exit_code=0 total=4 passed=4 failed=0 status=PASS
+    #|IME_CASE package=f4ah6o/gpui/x11 name="X11 wire preserves physical key repeat and copied direct UTF8" status=PASS
+    #|IME_CASE package=f4ah6o/gpui/x11 name="X11 explicitly excludes IME and accepts portable logical dimensions" status=PASS
+    #|IME_CASE package=f4ah6o/gpui/x11 name="X11 maps renderer completion and terminal window records" status=PASS
+  text
+}
+
+///|
+fn iv_case(
+  cases : Ref[Int],
+  name : String,
+  text : String,
+  sha : String,
+  dirty : String,
+  should_pass : Bool,
+) -> Unit {
+  let summary = verify_ime_results(text, sha, dirty)
+  let passed = summary.errors.length() == 0
+  if passed != should_pass {
+    abort(
+      "self-test " +
+      name +
+      " expected pass=" +
+      should_pass.to_string() +
+      " errors=" +
+      summary.errors.join("; "),
+    )
+  }
+  cases.val += 1
+}
+
+///|
+fn iv_self_tests() -> Unit {
+  let cases : Ref[Int] = Ref(0)
+  let sha = "0123456789abcdef0123456789abcdef01234567"
+  let valid = iv_sample_results()
+  iv_case(cases, "valid", valid, sha, "false", true)
+  iv_case(cases, "empty", "", sha, "false", false)
+  iv_case(
+    cases,
+    "sha_mismatch",
+    valid,
+    "fedcba9876543210fedcba9876543210fedcba98",
+    "false",
+    false,
+  )
+  iv_case(
+    cases,
+    "dirty_mismatch",
+    valid.replace_all(old="dirty=false", new="dirty=true"),
+    sha,
+    "false",
+    false,
+  )
+  iv_case(
+    cases,
+    "quoted_marker",
+    "FAIL: IME_VERIFIER_PASS was expected\n" + valid,
+    sha,
+    "false",
+    false,
+  )
+  iv_case(
+    cases,
+    "failed_package",
+    valid.replace_all(
+      old="IME_TEST package=f4ah6o/gpui/text_adapter exit_code=0 total=17 passed=17 failed=0 status=PASS",
+      new="IME_TEST package=f4ah6o/gpui/text_adapter exit_code=1 total=17 passed=16 failed=1 status=FAIL",
+    ),
+    sha,
+    "false",
+    false,
+  )
+  iv_case(
+    cases,
+    "totals_mismatch",
+    valid.replace_all(
+      old="total=17 passed=17 failed=0 status=PASS",
+      new="total=17 passed=16 failed=0 status=PASS",
+    ),
+    sha,
+    "false",
+    false,
+  )
+  iv_case(
+    cases,
+    "missing_case",
+    valid.replace_all(
+      old="IME_CASE package=f4ah6o/gpui/text_adapter name=\"preedit, commit and cancel reach the field in order\" status=PASS\n",
+      new="",
+    ),
+    sha,
+    "false",
+    false,
+  )
+  iv_case(
+    cases,
+    "missing_package",
+    valid.replace_all(
+      old="IME_TEST package=f4ah6o/gpui/x11 exit_code=0 total=4 passed=4 failed=0 status=PASS\n",
+      new="",
+    ),
+    sha,
+    "false",
+    false,
+  )
+  iv_case(
+    cases,
+    "real_ime_overclaim",
+    valid.replace_all(
+      old="real_physical_ime=NOT_RUN",
+      new="real_physical_ime=PASS",
+    ),
+    sha,
+    "false",
+    false,
+  )
+  iv_case(
+    cases,
+    "x11_ime_session_overclaim",
+    valid.replace_all(
+      old="x11_ime_session=unsupported",
+      new="x11_ime_session=tested",
+    ),
+    sha,
+    "false",
+    false,
+  )
+  iv_case(
+    cases,
+    "nonpass_case",
+    valid.replace_all(
+      old="name=\"cancel restores exact original text and backward selection\" status=PASS",
+      new="name=\"cancel restores exact original text and backward selection\" status=FAIL",
+    ),
+    sha,
+    "false",
+    false,
+  )
+  println("IME_VERIFIER_SELF_TEST_PASS cases=" + cases.val.to_string())
+}
+
+///|
+fn main {
+  let args = @env.args()
+  if args.length() >= 2 && args[1] == "--self-test" {
+    iv_self_tests()
+    return
+  }
+  let mut results_path : String? = None
+  let mut sha : String? = None
+  let mut dirty = "false"
+  let mut output_path : String? = None
+  let mut i = 1
+  while i < args.length() {
+    match args[i] {
+      "--results" => {
+        results_path = Some(args[i + 1])
+        i += 2
+      }
+      "--sha" => {
+        sha = Some(args[i + 1])
+        i += 2
+      }
+      "--dirty" => {
+        dirty = args[i + 1]
+        i += 2
+      }
+      "--output" => {
+        output_path = Some(args[i + 1])
+        i += 2
+      }
+      other => abort("unknown argument: " + other)
+    }
+  }
+  let path = match results_path {
+    Some(p) => p
+    None => abort("usage: moon run scripts/verify_ime.mbtx -- --results <file> --sha <40hex> --dirty <true|false> [--output <file>]")
+  }
+  let expected_sha = match sha {
+    Some(s) => s
+    None => abort("missing required --sha <40hex>")
+  }
+  if dirty != "true" && dirty != "false" {
+    abort("--dirty must be true or false")
+  }
+  let text = @fs.read_file_to_string(path) catch {
+    _ => abort("failed to read \{path}")
+  }
+  let summary = verify_ime_results(text, expected_sha, dirty)
+  if summary.errors.length() > 0 {
+    for err in summary.errors {
+      println("FAIL: " + err)
+    }
+    abort("IME verification failed")
+  }
+  let line = "IME_VERIFIER_PASS sha=" +
+    summary.sha +
+    " dirty=" +
+    summary.dirty +
+    " packages=" +
+    summary.package_count.to_string() +
+    " cases_recorded=" +
+    summary.case_count.to_string() +
+    " scope=adapter-deterministic+ubuntu-protocol-decoder+x11-no-ime-session+x11-direct-text-commit real_physical_ime=NOT_RUN"
+  println(line)
+  match output_path {
+    Some(out) =>
+      @fs.write_string_to_file(out, line + "\n") catch {
+        _ => abort("failed to write \{out}")
+      }
+    None => ()
+  }
+}

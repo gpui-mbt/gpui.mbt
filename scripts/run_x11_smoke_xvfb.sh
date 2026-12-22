@@ -303,7 +303,10 @@ if [ "$FORCED_KILL" -ne 0 ]; then
   exit 1
 fi
 
+HEAD_SHA="$(git rev-parse HEAD)"
+echo "source_sha=$HEAD_SHA" >> "$META_FILE"
 moon run scripts/verify_x11_smoke.mbtx -- \
   --log "$LOG_FILE" \
   --exit-code "$EXIT_CODE" \
-  --leftover "$LEFTOVER" | tee "$VERIFIER_FILE"
+  --leftover "$LEFTOVER" \
+  --sha "$HEAD_SHA" | tee "$VERIFIER_FILE"
