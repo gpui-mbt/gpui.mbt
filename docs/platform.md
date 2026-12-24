@@ -31,7 +31,8 @@ match runtime.step(
 }
 ```
 
-- **Downstream provenance (`f4ah6o/gpui@0.10.10` vs. PR `#318` candidate)**: published `f4ah6o/gpui@0.10.10` does **not** yet include the PR `#318` additions (`MultiWindowRecoveryRuntime`, `PumpStep`, `RecoveryScope`, `run_windows_with_recovery`, `Busy` backpressure handling, X11 Xvfb smoke workflow, or strict artifact-backed evidence verification). Downstream consumers such as `emoon` should record both the `moon.mod.json` version and the tested source commit SHA until PR `#318` is merged and published.
+- **Downstream provenance (`f4ah6o/gpui@0.10.11` vs. local candidate SHA)**: published `f4ah6o/gpui@0.10.11` includes the merged PR `#318` runtime additions (`MultiWindowRecoveryRuntime`, `PumpStep`, `RecoveryScope`, `run_windows_with_recovery`, `Busy` backpressure handling, X11 Xvfb smoke workflow, and strict artifact-backed evidence). Downstream consumers such as `emoon` must record both the `moon.mod` version and the exact tested source commit SHA separately for published vs. local-candidate runs and never transfer an old SHA's pass to a new SHA.
+- **External host IME backend availability (`emoon`)**: `x11/` (`x11-egl`) supports direct UTF-8 keyboard text (`set_direct_keyboard_text`) but does **not** implement an XIM/TextInput IME session (`x11_ime_session=unsupported`); `headless_egl/` is displayless offscreen rendering with no OS IME ingress. External hosts requiring OS IME sessions on Linux must target `ubuntu/` (`@ubuntu.TextHostRoute`, implementing `@text_host.TextInputHost` over Wayland `zwp_text_input_manager_v1` on a live compositor), or `platform/macos/` (`NSTextInputClient` / `platform/macos_app` on Apple Silicon macOS via `./script/test_macos.sh`). Portable packages (`primitives/`, `core/`, `layout/`, `scene/`, `element/`, `text*`, `app/`) remain strictly free of OS dependencies.
 
 ## Linux vs macOS native host capability matrix
 
@@ -58,7 +59,12 @@ To coordinate verification across `gpui.mbt`, `node.mbt`, `nodecute`, and `emoon
 - Strict artifact-backed verification: `scripts/emit_integration_evidence.mbtx` separates output formatting from `verify_measured_check`. When `--measured` is set, every `PASS` check must reference at least one real, non-empty, hashed artifact inside `--artifact-root` (path traversal such as `../` is rejected) whose contents contain a check-specific structured proof line — exact marker at line start with required measured fields, not a substring anywhere in prose:
   - `gpui.window.lifecycle`: `X11_SMOKE_VERIFIER_PASS ... exit_code=0 leftover=0 sha=<sourceSha>` (or `MACOS_LIFECYCLE_PASS`).
   - `gpui.scene.readback`: `READBACK_PASS ... initial=220x140 updated=220x140 resized=280x180 negative=6 exit_code=0 leftover=0 sha=<sourceSha>` from the real Xvfb/Mesa `present_and_capture` verifier, including its six rejected negative buffers.
-  - `gpui.text.ime`: `IME_VERIFIER_PASS sha=<sourceSha> ... packages=6 ... scope=...x11-no-ime-session... real_physical_ime=NOT_RUN` from the deterministic adapter/protocol/X11-wire verifier; real physical-keyboard IME remains `NOT_RUN` because the X11 backend has no XIM/TextInput ingress.
+  - `gpui.text.ime`: `IME_VERIFIER_PASS sha=<sourceSha> ... packages=6 ... adapter=PASS ubuntu_protocol=PASS x11_direct_input=PASS os_real_ime=NOT_RUN x11_ime_session=unsupported scope=...x11-no-ime-session... real_physical_ime=NOT_RUN` (retained for `schemaVersion=1` compatibility with consumers parsing `detail` for `real_physical_ime=NOT_RUN`).
+  - Additive machine-readable IME scope checks (all `schemaVersion=1` compatible, mirrored in `metrics`):
+    - `gpui.text.ime.adapter`: deterministic Japanese preedit, candidate rect, commit, cancel, re-edit, selection, focus loss, `StaleWindow` / `StaleEpoch` isolation (`adapter=PASS`).
+    - `gpui.text.ime.protocol`: Ubuntu Wayland `zwp_text_input_manager_v1` decoder/transport (`ubuntu_protocol=PASS`).
+    - `gpui.text.ime.direct_input`: X11 direct keyboard UTF-8 text commit wire (`x11_direct_input=PASS`, distinct from OS IME).
+    - `gpui.text.ime.os_real`: OS / physical-keyboard IME session (`NOT_RUN` on X11/Xvfb; `PASS` requires a dedicated SHA-bound `OS_IME_VERIFIER_PASS ... os_ime=PASS` proof and rejects deterministic `IME_VERIFIER_PASS`).
   Synthetic self-tests, 0-byte files, failure text quoting a marker, modified measurements, swapped logs, and proofs from another source SHA are rejected, and checks without dedicated verification remain `NOT_RUN`.
 
 ## macOS Metal scene extensions

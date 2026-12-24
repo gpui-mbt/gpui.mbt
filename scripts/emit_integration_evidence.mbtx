@@ -456,8 +456,21 @@ fn verify_measured_check(
               proof_kv(line, "packages"),
               proof_kv(line, "scope"),
               proof_kv(line, "real_physical_ime"),
+              proof_kv(line, "adapter"),
+              proof_kv(line, "ubuntu_protocol"),
+              proof_kv(line, "x11_direct_input"),
+              proof_kv(line, "os_real_ime"),
             ) {
-            (Some(value), Some("6"), Some(scope), Some(real)) =>
+            (
+              Some(value),
+              Some("6"),
+              Some(scope),
+              Some(real),
+              Some("PASS"),
+              Some("PASS"),
+              Some("PASS"),
+              Some("NOT_RUN"),
+            ) =>
               value == source_sha &&
               scope.contains("x11-no-ime-session") &&
               real == "NOT_RUN"
@@ -470,6 +483,66 @@ fn verify_measured_check(
           "measured PASS check 'gpui.text.ime' evidence '" +
           ev +
           "' lacks structured IME_VERIFIER_PASS proof for this source sha and honest NOT_RUN real-IME scope",
+        )
+      }
+    }
+    "gpui.text.ime.adapter" => {
+      let ok = match structured_proof_line(art.content, "IME_VERIFIER_PASS") {
+        Some(line) =>
+          proof_kv(line, "sha") == Some(source_sha) &&
+          proof_kv(line, "adapter") == Some("PASS")
+        None => false
+      }
+      if !ok {
+        return Err(
+          "measured PASS check 'gpui.text.ime.adapter' evidence '" +
+          ev +
+          "' lacks structured IME_VERIFIER_PASS adapter=PASS proof for this source sha",
+        )
+      }
+    }
+    "gpui.text.ime.protocol" => {
+      let ok = match structured_proof_line(art.content, "IME_VERIFIER_PASS") {
+        Some(line) =>
+          proof_kv(line, "sha") == Some(source_sha) &&
+          proof_kv(line, "ubuntu_protocol") == Some("PASS")
+        None => false
+      }
+      if !ok {
+        return Err(
+          "measured PASS check 'gpui.text.ime.protocol' evidence '" +
+          ev +
+          "' lacks structured IME_VERIFIER_PASS ubuntu_protocol=PASS proof for this source sha",
+        )
+      }
+    }
+    "gpui.text.ime.direct_input" => {
+      let ok = match structured_proof_line(art.content, "IME_VERIFIER_PASS") {
+        Some(line) =>
+          proof_kv(line, "sha") == Some(source_sha) &&
+          proof_kv(line, "x11_direct_input") == Some("PASS")
+        None => false
+      }
+      if !ok {
+        return Err(
+          "measured PASS check 'gpui.text.ime.direct_input' evidence '" +
+          ev +
+          "' lacks structured IME_VERIFIER_PASS x11_direct_input=PASS proof for this source sha",
+        )
+      }
+    }
+    "gpui.text.ime.os_real" => {
+      let ok = match structured_proof_line(art.content, "OS_IME_VERIFIER_PASS") {
+        Some(line) =>
+          proof_kv(line, "sha") == Some(source_sha) &&
+          proof_kv(line, "os_ime") == Some("PASS")
+        None => false
+      }
+      if !ok {
+        return Err(
+          "measured PASS check 'gpui.text.ime.os_real' evidence '" +
+          ev +
+          "' lacks structured OS_IME_VERIFIER_PASS os_ime=PASS proof for this source sha (deterministic IME_VERIFIER_PASS cannot satisfy os_real)",
         )
       }
     }
@@ -513,6 +586,7 @@ fn render_evidence_json(
   dependencies : Array[KeyVal],
   artifacts : Array[ArtifactEntry],
   checks : Array[CheckEntry],
+  metrics : Array[KeyVal],
 ) -> Result[String, String] {
   if !is_lower_hex(source_sha, 40) {
     return Err(
@@ -541,6 +615,11 @@ fn render_evidence_json(
   for kv in toolchain {
     if trim_ascii(kv.key).length() == 0 || trim_ascii(kv.val).length() == 0 {
       return Err("toolchain entries must have non-empty key and version")
+    }
+  }
+  for kv in metrics {
+    if trim_ascii(kv.key).length() == 0 || trim_ascii(kv.val).length() == 0 {
+      return Err("metric entries must have non-empty key and value")
     }
   }
   let seen_artifacts : Map[String, Bool] = Map([])
@@ -648,7 +727,7 @@ fn render_evidence_json(
     }
   }
   sb.write_string("  ],\n")
-  sb.write_string("  \"metrics\": {}\n")
+  sb.write_string("  \"metrics\": " + render_kv_object(metrics, "  ") + "\n")
   sb.write_string("}\n")
   let rendered = sb.to_string()
   match validate_rendered_json(rendered) {
@@ -744,14 +823,27 @@ fn validate_rendered_json(raw : String) -> Result[Unit, String] {
   }
   match obj.get("checks") {
     Some(Array(checks)) => {
-      if checks.length() != 3 {
-        return Err("expected 3 gpui.mbt checks")
+      if checks.length() < 3 {
+        return Err("expected at least 3 gpui.mbt checks")
       }
+      let mut has_lifecycle = false
+      let mut has_readback = false
+      let mut has_ime = false
       for c in checks {
         match c {
           Object(cm) => {
             match cm.get("id") {
-              Some(String(id)) if id.length() > 0 => ()
+              Some(String(id)) if id.length() > 0 =>
+                match id {
+                  "gpui.window.lifecycle" => has_lifecycle = true
+                  "gpui.scene.readback" => has_readback = true
+                  "gpui.text.ime" => has_ime = true
+                  "gpui.text.ime.adapter"
+                  | "gpui.text.ime.protocol"
+                  | "gpui.text.ime.direct_input"
+                  | "gpui.text.ime.os_real" => ()
+                  _ => return Err("unknown gpui.mbt check id: " + id)
+                }
               _ => return Err("check.id must be non-empty string")
             }
             match cm.get("status") {
@@ -769,6 +861,9 @@ fn validate_rendered_json(raw : String) -> Result[Unit, String] {
           }
           _ => return Err("check item must be object")
         }
+      }
+      if !has_lifecycle || !has_readback || !has_ime {
+        return Err("missing required core gpui.mbt check ids")
       }
     }
     _ => return Err("checks must be an array")
@@ -834,6 +929,7 @@ fn run_self_test() -> Unit {
       deps,
       [],
       unmeasured_checks,
+      [],
     ) {
     Ok(doc) => {
       if !doc.contains("\"arch\": \"x64\"") ||
@@ -859,6 +955,7 @@ fn run_self_test() -> Unit {
       deps,
       [],
       unmeasured_checks,
+      [],
     ) {
     Err(_) => passed += 1
     Ok(_) => abort("case 3 should reject sourceSha=unknown")
@@ -878,6 +975,7 @@ fn run_self_test() -> Unit {
       deps,
       [],
       unmeasured_checks,
+      [],
     ) {
     Err(_) => passed += 1
     Ok(_) => abort("case 4 should reject dirty=true without diffDigest")
@@ -897,6 +995,7 @@ fn run_self_test() -> Unit {
       deps,
       [],
       unmeasured_checks,
+      [],
     ) {
     Ok(doc) => {
       if !doc.contains("\"diffDigest\": \"" + abc_hash + "\"") {
@@ -941,6 +1040,7 @@ fn run_self_test() -> Unit {
       deps,
       [],
       pass_checks,
+      [],
     ) {
     Err(_) => passed += 1
     Ok(_) => abort("case 6 should reject measured=true PASS without artifacts")
@@ -969,6 +1069,7 @@ fn run_self_test() -> Unit {
       deps,
       valid_art,
       pass_checks,
+      [],
     ) {
     Ok(doc) => {
       if !doc.contains("\"measured\": true") ||
@@ -1014,6 +1115,7 @@ fn run_self_test() -> Unit {
       deps,
       valid_art,
       fake_ref_checks,
+      [],
     ) {
     Err(_) => passed += 1
     Ok(_) => abort("case 8 should reject unreferenced evidence name")
@@ -1036,6 +1138,7 @@ fn run_self_test() -> Unit {
       deps,
       empty_art,
       pass_checks,
+      [],
     ) {
     Err(_) => passed += 1
     Ok(_) => abort("case 9 should reject 0-byte evidence artifact")
@@ -1075,6 +1178,7 @@ fn run_self_test() -> Unit {
       deps,
       valid_art,
       swapped_ime_checks,
+      [],
     ) {
     Err(_) => passed += 1
     Ok(_) => abort("case 10 should reject swapped log for gpui.text.ime")
@@ -1102,6 +1206,7 @@ fn run_self_test() -> Unit {
       deps,
       traversal_art,
       unmeasured_checks,
+      [],
     ) {
     Err(_) => passed += 1
     Ok(_) => abort("case 11 should reject path traversal in artifact name")
@@ -1110,7 +1215,7 @@ fn run_self_test() -> Unit {
   // Case 12: Accept structured lifecycle, readback, and IME proof artifacts for this SHA.
   let other_sha = "0000000000000000000000000000000000000001"
   let readback_proof = "READBACK_PASS window=1 window2=2 initial=220x140 initial_bytes=123200 updated=220x140 updated_bytes=123200 resized=280x180 resized_bytes=201600 second=180x120 second_bytes=86400 negative=6 exit_code=0 leftover=0 sha=" + sha
-  let ime_proof = "IME_VERIFIER_PASS sha=" + sha + " dirty=false packages=6 cases_recorded=106 scope=adapter-deterministic+ubuntu-protocol-decoder+x11-no-ime-session+x11-direct-text-commit real_physical_ime=NOT_RUN"
+  let ime_proof = "IME_VERIFIER_PASS sha=" + sha + " dirty=false packages=6 cases_recorded=107 adapter=PASS ubuntu_protocol=PASS x11_direct_input=PASS os_real_ime=NOT_RUN x11_ime_session=unsupported scope=adapter-deterministic+ubuntu-protocol-decoder+x11-no-ime-session+x11-direct-text-commit real_physical_ime=NOT_RUN"
   let three_checks : Array[CheckEntry] = [
     {
       id: "gpui.window.lifecycle",
@@ -1155,6 +1260,7 @@ fn run_self_test() -> Unit {
     render_evidence_json(
       sha, false, None, true, "linux", "x64", tc, "x11-egl", deps, three_art,
       three_checks,
+      [],
     ) {
     Ok(doc) =>
       if !doc.contains("\"id\": \"gpui.scene.readback\"") ||
@@ -1354,6 +1460,153 @@ fn run_self_test() -> Unit {
     Ok(_) => abort("case 21 should reject READBACK_PASS missing measured fields")
   }
 
+  // Case 22: Accept 7-check structured IME scope breakdown with metrics and os_real=NOT_RUN.
+  let structured_checks : Array[CheckEntry] = [
+    three_checks[0],
+    three_checks[1],
+    three_checks[2],
+    {
+      id: "gpui.text.ime.adapter",
+      status: "PASS",
+      detail: "deterministic adapter/text/text_host/text_session composition",
+      evidence: "ime-verifier-result.txt",
+    },
+    {
+      id: "gpui.text.ime.protocol",
+      status: "PASS",
+      detail: "Ubuntu Wayland text-input-v1 protocol decoder/transport",
+      evidence: "ime-verifier-result.txt",
+    },
+    {
+      id: "gpui.text.ime.direct_input",
+      status: "PASS",
+      detail: "X11 direct keyboard UTF-8 text commit wire",
+      evidence: "ime-verifier-result.txt",
+    },
+    {
+      id: "gpui.text.ime.os_real",
+      status: "NOT_RUN",
+      detail: "X11 has no XIM/TextInput session ingress",
+      evidence: "",
+    },
+  ]
+  let sample_metrics : Array[KeyVal] = [
+    { key: "ime_adapter", val: "PASS" },
+    { key: "ime_protocol", val: "PASS" },
+    { key: "ime_direct_input", val: "PASS" },
+    { key: "ime_os_real", val: "NOT_RUN" },
+  ]
+  match
+    render_evidence_json(
+      sha, false, None, true, "linux", "x64", tc, "x11-egl", deps, three_art,
+      structured_checks, sample_metrics,
+    ) {
+    Ok(doc) =>
+      if !doc.contains("\"id\": \"gpui.text.ime.os_real\"") ||
+        !doc.contains("\"ime_os_real\": \"NOT_RUN\"") {
+        abort("case 22 missing structured IME sub-checks or metrics")
+      } else {
+        passed += 1
+      }
+    Err(err) => abort("case 22 failed: " + err)
+  }
+
+  // Case 23: Reject gpui.text.ime.os_real=PASS backed only by deterministic IME_VERIFIER_PASS.
+  let overclaimed_os_ime_checks : Array[CheckEntry] = [
+    three_checks[0],
+    three_checks[1],
+    three_checks[2],
+    {
+      id: "gpui.text.ime.os_real",
+      status: "PASS",
+      detail: "invalidly reusing deterministic verifier",
+      evidence: "ime-verifier-result.txt",
+    },
+  ]
+  match
+    render_evidence_json(
+      sha, false, None, true, "linux", "x64", tc, "x11-egl", deps, three_art,
+      overclaimed_os_ime_checks, sample_metrics,
+    ) {
+    Err(_) => passed += 1
+    Ok(_) => abort("case 23 should reject os_real=PASS backed by deterministic IME_VERIFIER_PASS")
+  }
+
+  // Case 24: Reject gpui.text.ime.direct_input=PASS backed by swapped readback log.
+  let swapped_direct_checks : Array[CheckEntry] = [
+    three_checks[0],
+    three_checks[1],
+    three_checks[2],
+    {
+      id: "gpui.text.ime.direct_input",
+      status: "PASS",
+      detail: "swapped log",
+      evidence: "readback-verifier-result.txt",
+    },
+  ]
+  match
+    render_evidence_json(
+      sha, false, None, true, "linux", "x64", tc, "x11-egl", deps, three_art,
+      swapped_direct_checks, sample_metrics,
+    ) {
+    Err(_) => passed += 1
+    Ok(_) => abort("case 24 should reject direct_input=PASS backed by readback log")
+  }
+
+  // Case 25: Accept gpui.text.ime.os_real=PASS when backed by SHA-bound OS_IME_VERIFIER_PASS.
+  let os_ime_proof = "OS_IME_VERIFIER_PASS os_ime=PASS backend=ubuntu-wayland-text-input-v1 sha=" + sha
+  let os_ime_art : Array[ArtifactEntry] = [
+    three_art[0],
+    three_art[1],
+    three_art[2],
+    {
+      name: "os-ime-verifier-result.txt",
+      sha256: abc_hash,
+      bytes: os_ime_proof.length(),
+      content: os_ime_proof,
+    },
+  ]
+  let valid_os_ime_checks : Array[CheckEntry] = [
+    three_checks[0],
+    three_checks[1],
+    three_checks[2],
+    {
+      id: "gpui.text.ime.os_real",
+      status: "PASS",
+      detail: "live Wayland text-input-v1 OS IME",
+      evidence: "os-ime-verifier-result.txt",
+    },
+  ]
+  match
+    render_evidence_json(
+      sha, false, None, true, "linux", "x64", tc, "ubuntu-wayland", deps, os_ime_art,
+      valid_os_ime_checks, sample_metrics,
+    ) {
+    Ok(_) => passed += 1
+    Err(err) => abort("case 25 failed: " + err)
+  }
+
+  // Case 26: Reject gpui.text.ime.os_real=PASS with wrong source SHA.
+  let wrong_sha_os_ime_art : Array[ArtifactEntry] = [
+    three_art[0],
+    three_art[1],
+    three_art[2],
+    {
+      name: "os-ime-verifier-result.txt",
+      sha256: abc_hash,
+      bytes: os_ime_proof.length(),
+      content: os_ime_proof.replace_all(old=sha, new=other_sha),
+    },
+  ]
+  match
+    render_evidence_json(
+      sha, false, None, true, "linux", "x64", tc, "ubuntu-wayland", deps,
+      wrong_sha_os_ime_art, valid_os_ime_checks, sample_metrics,
+    ) {
+    Err(_) => passed += 1
+    Ok(_) => abort("case 26 should reject os_real=PASS from another run SHA")
+  }
+
   println("INTEGRATION_EVIDENCE_SELF_TEST_PASS cases=" + passed.to_string())
 }
 
@@ -1373,6 +1626,7 @@ fn main {
   let mut artifact_root : String? = None
   let toolchain : Array[KeyVal] = []
   let dependencies : Array[KeyVal] = []
+  let metrics : Array[KeyVal] = []
   let artifacts : Array[ArtifactEntry] = []
   let mut profile = ""
   let mut lifecycle_status = "NOT_RUN"
@@ -1384,6 +1638,18 @@ fn main {
   let mut ime_status = "NOT_RUN"
   let mut ime_detail = "monotonic sequence/epoch adapter and IME input"
   let mut ime_evidence = ""
+  let mut ime_adapter_status : String? = None
+  let mut ime_adapter_detail = "deterministic adapter/text/text_host/text_session IME composition"
+  let mut ime_adapter_evidence = ""
+  let mut ime_protocol_status : String? = None
+  let mut ime_protocol_detail = "Ubuntu Wayland text-input-v1 protocol decoder/transport"
+  let mut ime_protocol_evidence = ""
+  let mut ime_direct_status : String? = None
+  let mut ime_direct_detail = "X11 direct keyboard UTF-8 text wire"
+  let mut ime_direct_evidence = ""
+  let mut ime_os_real_status : String? = None
+  let mut ime_os_real_detail = "OS/physical-keyboard IME session ingress"
+  let mut ime_os_real_evidence = ""
   let mut output_path : String? = None
 
   let mut i = 1
@@ -1438,6 +1704,13 @@ fn main {
       "--dep-kv" => {
         match parse_kv(args[i + 1]) {
           Ok(kv) => dependencies.push(kv)
+          Err(err) => abort(err)
+        }
+        i += 2
+      }
+      "--metric-kv" => {
+        match parse_kv(args[i + 1]) {
+          Ok(kv) => metrics.push(kv)
           Err(err) => abort(err)
         }
         i += 2
@@ -1500,6 +1773,54 @@ fn main {
         ime_evidence = args[i + 1]
         i += 2
       }
+      "--ime-adapter" => {
+        ime_adapter_status = Some(args[i + 1])
+        i += 2
+      }
+      "--ime-adapter-detail" => {
+        ime_adapter_detail = args[i + 1]
+        i += 2
+      }
+      "--ime-adapter-evidence" => {
+        ime_adapter_evidence = args[i + 1]
+        i += 2
+      }
+      "--ime-protocol" => {
+        ime_protocol_status = Some(args[i + 1])
+        i += 2
+      }
+      "--ime-protocol-detail" => {
+        ime_protocol_detail = args[i + 1]
+        i += 2
+      }
+      "--ime-protocol-evidence" => {
+        ime_protocol_evidence = args[i + 1]
+        i += 2
+      }
+      "--ime-direct-input" => {
+        ime_direct_status = Some(args[i + 1])
+        i += 2
+      }
+      "--ime-direct-input-detail" => {
+        ime_direct_detail = args[i + 1]
+        i += 2
+      }
+      "--ime-direct-input-evidence" => {
+        ime_direct_evidence = args[i + 1]
+        i += 2
+      }
+      "--ime-os-real" => {
+        ime_os_real_status = Some(args[i + 1])
+        i += 2
+      }
+      "--ime-os-real-detail" => {
+        ime_os_real_detail = args[i + 1]
+        i += 2
+      }
+      "--ime-os-real-evidence" => {
+        ime_os_real_evidence = args[i + 1]
+        i += 2
+      }
       "--output" => {
         output_path = Some(args[i + 1])
         i += 2
@@ -1529,6 +1850,67 @@ fn main {
     abort("missing required --profile <non-empty-profile>")
   }
 
+  let checks : Array[CheckEntry] = [
+    {
+      id: "gpui.window.lifecycle",
+      status: lifecycle_status,
+      detail: lifecycle_detail,
+      evidence: lifecycle_evidence,
+    },
+    {
+      id: "gpui.scene.readback",
+      status: readback_status,
+      detail: readback_detail,
+      evidence: readback_evidence,
+    },
+    {
+      id: "gpui.text.ime",
+      status: ime_status,
+      detail: ime_detail,
+      evidence: ime_evidence,
+    },
+  ]
+  match ime_adapter_status {
+    Some(st) =>
+      checks.push({
+        id: "gpui.text.ime.adapter",
+        status: st,
+        detail: ime_adapter_detail,
+        evidence: ime_adapter_evidence,
+      })
+    None => ()
+  }
+  match ime_protocol_status {
+    Some(st) =>
+      checks.push({
+        id: "gpui.text.ime.protocol",
+        status: st,
+        detail: ime_protocol_detail,
+        evidence: ime_protocol_evidence,
+      })
+    None => ()
+  }
+  match ime_direct_status {
+    Some(st) =>
+      checks.push({
+        id: "gpui.text.ime.direct_input",
+        status: st,
+        detail: ime_direct_detail,
+        evidence: ime_direct_evidence,
+      })
+    None => ()
+  }
+  match ime_os_real_status {
+    Some(st) =>
+      checks.push({
+        id: "gpui.text.ime.os_real",
+        status: st,
+        detail: ime_os_real_detail,
+        evidence: ime_os_real_evidence,
+      })
+    None => ()
+  }
+
   let json = match
     render_evidence_json(
       resolved_sha,
@@ -1541,26 +1923,8 @@ fn main {
       profile,
       dependencies,
       artifacts,
-      [
-        {
-          id: "gpui.window.lifecycle",
-          status: lifecycle_status,
-          detail: lifecycle_detail,
-          evidence: lifecycle_evidence,
-        },
-        {
-          id: "gpui.scene.readback",
-          status: readback_status,
-          detail: readback_detail,
-          evidence: readback_evidence,
-        },
-        {
-          id: "gpui.text.ime",
-          status: ime_status,
-          detail: ime_detail,
-          evidence: ime_evidence,
-        },
-      ],
+      checks,
+      metrics,
     ) {
     Ok(doc) => doc
     Err(err) => abort(err)

@@ -83,8 +83,25 @@ jobs:
             --readback-detail "real Xvfb + Mesa software RGBA8 present_and_capture: known opaque background, asymmetric rect, clip region; initial/updated 220x140 and resized 280x180; two-window stored-frame isolation; 6 negative checks (stale frame, all-black, vertical/horizontal swap, wrong dimensions, wrong window); exit=0, leftover=0; structured READBACK_PASS bound to source SHA" \
             --readback-evidence "readback-verifier-result.txt" \
             --ime PASS \
-            --ime-detail "deterministic adapter/text/text_host/text_session/Ubuntu text-input-v1 IME/X11 direct-text wire tests (6 packages, 106 recorded cases); structured IME_VERIFIER_PASS bound to source SHA; scope=adapter-deterministic+ubuntu-protocol-decoder+x11-no-ime-session+x11-direct-text-commit; real physical-keyboard/OS IME = NOT_RUN because gpui.mbt X11 has no XIM/TextInput session ingress" \
+            --ime-detail "deterministic adapter/text/text_host/text_session/Ubuntu text-input-v1 IME/X11 direct-text wire tests (6 packages, 107 recorded cases); structured IME_VERIFIER_PASS bound to source SHA; scope=adapter-deterministic+ubuntu-protocol-decoder+x11-no-ime-session+x11-direct-text-commit; real physical-keyboard/OS IME = NOT_RUN because gpui.mbt X11 has no XIM/TextInput session ingress" \
             --ime-evidence "ime-verifier-result.txt" \
+            --ime-adapter PASS \
+            --ime-adapter-detail "deterministic Japanese preedit, candidate rect, commit, cancel, re-edit, selection, focus loss, cross-window StaleWindow and StaleEpoch isolation across text_adapter/text/text_host/text_session" \
+            --ime-adapter-evidence "ime-verifier-result.txt" \
+            --ime-protocol PASS \
+            --ime-protocol-detail "deterministic Ubuntu Wayland zwp_text_input_manager_v1 decoder/transport tests via ubuntu/TextHostRoute (no live compositor)" \
+            --ime-protocol-evidence "ime-verifier-result.txt" \
+            --ime-direct-input PASS \
+            --ime-direct-input-detail "X11 direct keyboard UTF-8 text commit wire tests (x11_ime_session=unsupported; distinct from OS IME composition)" \
+            --ime-direct-input-evidence "ime-verifier-result.txt" \
+            --ime-os-real NOT_RUN \
+            --ime-os-real-detail "OS/physical-keyboard IME session NOT_RUN on Linux Xvfb/X11: gpui.mbt x11 and headless_egl backends have no XIM/TextInput session ingress; use ubuntu Wayland TextHostRoute on a live compositor (repro: bash scripts/run_ime_verifier.sh _build/ime-verifier for deterministic protocol checks) or macOS NSTextInputClient on Apple Silicon (repro: ./script/test_macos.sh)" \
+            --metric-kv "ime_adapter=PASS" \
+            --metric-kv "ime_protocol=PASS" \
+            --metric-kv "ime_direct_input=PASS" \
+            --metric-kv "ime_os_real=NOT_RUN" \
+            --metric-kv "ime_x11_session=unsupported" \
+            --metric-kv "ime_available_os_backends=ubuntu-wayland-text-input-v1,macos-nstextinputclient" \
             --output "_build/x11-xvfb-smoke/integration-evidence.json"
           cat "_build/x11-xvfb-smoke/integration-evidence.json"
       - name: Upload X11 Xvfb smoke/readback/IME logs, metadata, verifier output, and evidence

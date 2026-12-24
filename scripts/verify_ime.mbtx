@@ -103,6 +103,10 @@ fn verify_ime_results(
       "direct commit while idle inserts text and preserves subsequent composition",
     ),
     (
+      "f4ah6o/gpui/text_adapter",
+      "Japanese preedit candidate rect, re-edit, focus switch, and cancel isolation",
+    ),
+    (
       "f4ah6o/gpui/text",
       "begin keeps the original directional selection and marks the target",
     ),
@@ -355,13 +359,14 @@ fn iv_sample_results() -> String {
   let text =
     #|IME_ENV sha=0123456789abcdef0123456789abcdef01234567 dirty=false
     #|IME_SCOPE adapter=deterministic ubuntu_ime=deterministic x11_ime_session=unsupported x11_direct_text=tested real_physical_ime=NOT_RUN
-    #|IME_TEST package=f4ah6o/gpui/text_adapter exit_code=0 total=17 passed=17 failed=0 status=PASS
+    #|IME_TEST package=f4ah6o/gpui/text_adapter exit_code=0 total=18 passed=18 failed=0 status=PASS
     #|IME_CASE package=f4ah6o/gpui/text_adapter name="preedit, commit and cancel reach the field in order" status=PASS
     #|IME_CASE package=f4ah6o/gpui/text_adapter name="stale window and epoch are rejected before the document changes" status=PASS
     #|IME_CASE package=f4ah6o/gpui/text_adapter name="focus loss ends the transport and geometry republishes the caret" status=PASS
     #|IME_CASE package=f4ah6o/gpui/text_adapter name="commit duplicates and older host observations do not edit or republish" status=PASS
     #|IME_CASE package=f4ah6o/gpui/text_adapter name="the start of a UTF-16 preedit is a valid caret position" status=PASS
     #|IME_CASE package=f4ah6o/gpui/text_adapter name="direct commit while idle inserts text and preserves subsequent composition" status=PASS
+    #|IME_CASE package=f4ah6o/gpui/text_adapter name="Japanese preedit candidate rect, re-edit, focus switch, and cancel isolation" status=PASS
     #|IME_TEST package=f4ah6o/gpui/text exit_code=0 total=22 passed=22 failed=0 status=PASS
     #|IME_CASE package=f4ah6o/gpui/text name="begin keeps the original directional selection and marks the target" status=PASS
     #|IME_CASE package=f4ah6o/gpui/text name="updates replace the original target and rebase directional UTF-16 selection" status=PASS
@@ -453,8 +458,8 @@ fn iv_self_tests() -> Unit {
     cases,
     "failed_package",
     valid.replace_all(
-      old="IME_TEST package=f4ah6o/gpui/text_adapter exit_code=0 total=17 passed=17 failed=0 status=PASS",
-      new="IME_TEST package=f4ah6o/gpui/text_adapter exit_code=1 total=17 passed=16 failed=1 status=FAIL",
+      old="IME_TEST package=f4ah6o/gpui/text_adapter exit_code=0 total=18 passed=18 failed=0 status=PASS",
+      new="IME_TEST package=f4ah6o/gpui/text_adapter exit_code=1 total=18 passed=17 failed=1 status=FAIL",
     ),
     sha,
     "false",
@@ -464,8 +469,8 @@ fn iv_self_tests() -> Unit {
     cases,
     "totals_mismatch",
     valid.replace_all(
-      old="total=17 passed=17 failed=0 status=PASS",
-      new="total=17 passed=16 failed=0 status=PASS",
+      old="total=18 passed=18 failed=0 status=PASS",
+      new="total=18 passed=17 failed=0 status=PASS",
     ),
     sha,
     "false",
@@ -591,7 +596,7 @@ fn main {
     summary.package_count.to_string() +
     " cases_recorded=" +
     summary.case_count.to_string() +
-    " scope=adapter-deterministic+ubuntu-protocol-decoder+x11-no-ime-session+x11-direct-text-commit real_physical_ime=NOT_RUN"
+    " adapter=PASS ubuntu_protocol=PASS x11_direct_input=PASS os_real_ime=NOT_RUN x11_ime_session=unsupported scope=adapter-deterministic+ubuntu-protocol-decoder+x11-no-ime-session+x11-direct-text-commit real_physical_ime=NOT_RUN"
   println(line)
   match output_path {
     Some(out) =>
