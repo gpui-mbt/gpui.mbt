@@ -99,8 +99,8 @@ test "bulk cancelling ready tasks and promoted timers compacts work_queue" {
 test "equal deadline timers run by deadline then registration order" {
   let app = App::new().unwrap()
   app.start().unwrap()
-  let order : Array[Int] = []
-  let push = fn(id : Int) {
+  let order : Array[Int32] = []
+  let push = fn(id : Int32) {
     fn(_tc) {
       order.push(id)
       Ok(())
@@ -111,10 +111,12 @@ test "equal deadline timers run by deadline then registration order" {
   let b = app.schedule_after(5UL, push(2)).unwrap()
   let c = app.schedule_after(10UL, push(3)).unwrap()
   // Zero-delay work submitted before promotion stays ahead of promoted timers.
-  let d = app.dispatch(fn(_tc) {
-    order.push(0)
-    Ok(())
-  }).unwrap()
+  let d = app
+    .dispatch(fn(_tc) {
+      order.push(0)
+      Ok(())
+    })
+    .unwrap()
   app.advance_time_by(10UL).unwrap()
   assert_eq(app.run_ready(10).unwrap(), 4)
   assert_eq(order, [0, 2, 1, 3])
@@ -130,10 +132,12 @@ test "cancel after promotion prevents execution and releases the queue entry" {
   let app = App::new().unwrap()
   app.start().unwrap()
   let fired = Ref(0)
-  let timer = app.schedule_after(25UL, fn(_tc) {
-    fired.val += 1
-    Ok(())
-  }).unwrap()
+  let timer = app
+    .schedule_after(25UL, fn(_tc) {
+      fired.val += 1
+      Ok(())
+    })
+    .unwrap()
   app.advance_time_by(25UL).unwrap()
   // Promoted timer is now queued as ready work and still cancellable.
   assert_eq(app.pending_work(), 1)
@@ -150,15 +154,21 @@ test "cancel after promotion prevents execution and releases the queue entry" {
 test "zero budget promotes due timers but processes no callbacks" {
   let app = App::new().unwrap()
   app.start().unwrap()
-  let order : Array[Int] = []
-  let timer = app.schedule_after(10UL, fn(_tc) {
-    order.push(1)
-    Ok(())
-  }).unwrap()
-  ignore(app.dispatch(fn(_tc) {
-    order.push(2)
-    Ok(())
-  }).unwrap())
+  let order : Array[Int32] = []
+  let timer = app
+    .schedule_after(10UL, fn(_tc) {
+      order.push(1)
+      Ok(())
+    })
+    .unwrap()
+  ignore(
+    app
+    .dispatch(fn(_tc) {
+      order.push(2)
+      Ok(())
+    })
+    .unwrap(),
+  )
   app.advance_time_by(10UL).unwrap()
   assert_eq(app.pending_work(), 2)
   assert_eq(app.run_ready(0).unwrap(), 0)
