@@ -58,8 +58,12 @@ def summarize_workload(raw: dict[str, Any]) -> dict[str, Any]:
         if isinstance(value, bool) or not isinstance(value, int) or value < 0:
             raise ValueError(f"{workload}: invalid sample duration {value!r}")
         samples.append(value)
-    warmup = raw.get("warmup", 0)
-    checksum = raw.get("checksum", 0)
+    if "warmup" not in raw:
+        raise ValueError(f"{workload}: missing warmup count")
+    warmup = raw["warmup"]
+    if "checksum" not in raw:
+        raise ValueError(f"{workload}: missing integer checksum")
+    checksum = raw["checksum"]
     if isinstance(warmup, bool) or not isinstance(warmup, int) or warmup < 0:
         raise ValueError(f"{workload}: invalid warmup count {warmup!r}")
     if isinstance(checksum, bool) or not isinstance(checksum, int):
@@ -105,15 +109,28 @@ def _validate_workload_entry(
     entry: Any,
     *,
     require_positive_percentiles: bool,
+    expected_samples: int | None = None,
+    expected_warmup: int | None = None,
 ) -> list[str]:
     errors: list[str] = []
     if not isinstance(entry, dict):
         return [f"workload {name!r} entry is not an object"]
     samples = entry.get("samples_ns")
-    if not isinstance(samples, list) or len(samples) < DEFAULT_SAMPLES:
+    minimum_samples = expected_samples if expected_samples is not None else DEFAULT_SAMPLES
+    if not isinstance(samples, list) or len(samples) < minimum_samples:
         count = len(samples) if isinstance(samples, list) else "missing"
+        if expected_samples is not None:
+            errors.append(
+                f"workload {name!r} sample count mismatch: insufficient samples ({count} != requested {expected_samples})"
+            )
+        else:
+            errors.append(
+                f"workload {name!r} has insufficient samples ({count} < {minimum_samples})"
+            )
+        return errors
+    if expected_samples is not None and len(samples) != expected_samples:
         errors.append(
-            f"workload {name!r} has insufficient samples ({count} < {DEFAULT_SAMPLES})"
+            f"workload {name!r} sample count mismatch ({len(samples)} != requested {expected_samples})"
         )
         return errors
     for value in samples:
@@ -126,6 +143,12 @@ def _validate_workload_entry(
         )
     if not _is_valid_int(entry.get("checksum"), minimum=-9223372036854775808):
         errors.append(f"workload {name!r} missing valid integer checksum")
+    if not _is_valid_int(entry.get("warmup"), minimum=0):
+        errors.append(f"workload {name!r} missing valid warmup count")
+    elif expected_warmup is not None and entry.get("warmup") != expected_warmup:
+        errors.append(
+            f"workload {name!r} warmup mismatch ({entry.get('warmup')!r} != requested {expected_warmup})"
+        )
     expected_stats = {
         "min_ns": min(samples),
         "max_ns": max(samples),
@@ -141,18 +164,27 @@ def _validate_workload_entry(
     if require_positive_percentiles and (
         expected_stats["p50_ns"] <= 0 or expected_stats["p95_ns"] <= 0
     ):
-        errors.append(f"workload {name!r} baseline must have positive p50_ns and p95_ns")
+        errors.append(f"workload {name!r} must have positive p50_ns and p95_ns")
     return errors
 
 
-def _compute_measurement_status(workloads: dict[str, dict[str, Any]]) -> str:
+def _compute_measurement_status(
+    workloads: dict[str, dict[str, Any]],
+    *,
+    samples: int = DEFAULT_SAMPLES,
+    warmup: int = DEFAULT_WARMUP,
+) -> str:
     if set(workloads.keys()) != set(EXPECTED_WORKLOADS):
+        return "incomplete"
+    if samples < DEFAULT_SAMPLES or warmup < 1:
         return "incomplete"
     for name in EXPECTED_WORKLOADS:
         if _validate_workload_entry(
             name,
             workloads[name],
-            require_positive_percentiles=False,
+            require_positive_percentiles=True,
+            expected_samples=samples,
+            expected_warmup=warmup,
         ):
             return "incomplete"
     return "complete"
@@ -168,6 +200,9 @@ def _validate_report_for_comparison(report: Any, label: str) -> list[str]:
         errors.append(f"{label} measurement_status is {report.get('measurement_status')!r}, expected 'complete'")
     if report.get("target") != "native":
         errors.append(f"{label} target is {report.get('target')!r}, expected 'native'")
+    if not _is_valid_int(report.get("samples"), minimum=DEFAULT_SAMPLES):
+        errors.append(f"{label} has invalid samples count {report.get('samples')!r}")
+    expected_samples = report.get("samples") if _is_valid_int(report.get("samples"), minimum=1) else None
     for key in ("platform", "machine", "moon_version"):
         val = report.get(key)
         if not isinstance(val, str) or not val.strip():
@@ -176,6 +211,7 @@ def _validate_report_for_comparison(report: Any, label: str) -> list[str]:
             errors.append(f"{label} has unusable environment field {key}={val!r}")
     if not _is_valid_int(report.get("warmup"), minimum=1):
         errors.append(f"{label} has invalid warmup {report.get('warmup')!r}")
+    expected_warmup = report.get("warmup") if _is_valid_int(report.get("warmup"), minimum=1) else None
 
     workloads = report.get("workloads")
     if not isinstance(workloads, dict):
@@ -195,7 +231,9 @@ def _validate_report_for_comparison(report: Any, label: str) -> list[str]:
                     for msg in _validate_workload_entry(
                         name,
                         workloads[name],
-                        require_positive_percentiles=(label == "baseline"),
+                        require_positive_percentiles=True,
+                        expected_samples=expected_samples,
+                        expected_warmup=expected_warmup,
                     )
                 ]
             )
@@ -242,9 +280,30 @@ def compare_against_baseline(
             comparisons.append({"workload": name, "status": "missing_in_baseline"})
             continue
 
-        curr_err = _validate_workload_entry(name, current, require_positive_percentiles=False)
-        base_err = _validate_workload_entry(name, base, require_positive_percentiles=True)
+        curr_err = _validate_workload_entry(
+            name,
+            current,
+            require_positive_percentiles=True,
+            expected_samples=current_report.get("samples")
+            if _is_valid_int(current_report.get("samples"), minimum=1)
+            else None,
+            expected_warmup=current_report.get("warmup")
+            if _is_valid_int(current_report.get("warmup"), minimum=1)
+            else None,
+        )
+        base_err = _validate_workload_entry(
+            name,
+            base,
+            require_positive_percentiles=True,
+            expected_samples=baseline_report.get("samples")
+            if _is_valid_int(baseline_report.get("samples"), minimum=1)
+            else None,
+            expected_warmup=baseline_report.get("warmup")
+            if _is_valid_int(baseline_report.get("warmup"), minimum=1)
+            else None,
+        )
         if curr_err or base_err:
+            comparison_errors.extend(f"{name}: {msg}" for msg in curr_err + base_err)
             comparisons.append({"workload": name, "status": "invalid_samples"})
             continue
 
@@ -312,7 +371,11 @@ def build_report(
     baseline_report: dict[str, Any] | None = None,
     threshold_ratio: float = DEFAULT_THRESHOLD_RATIO,
 ) -> dict[str, Any]:
-    measurement_status = _compute_measurement_status(workloads)
+    measurement_status = _compute_measurement_status(
+        workloads,
+        samples=samples,
+        warmup=warmup,
+    )
     report: dict[str, Any] = {
         "schema_version": 1,
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -419,7 +482,11 @@ def main(argv: list[str] | None = None) -> int:
         warmup=args.warmup,
         workload=args.workload,
     )
-    workloads = parse_benchmark_output(stdout_text)
+    try:
+        workloads = parse_benchmark_output(stdout_text)
+    except ValueError as exc:
+        print(f"benchmark output error: {exc}", file=sys.stderr)
+        return 2
     report = build_report(
         workloads,
         samples=args.samples,

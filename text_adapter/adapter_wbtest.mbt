@@ -703,3 +703,105 @@ test "a host publication error after a commit cannot allow a duplicate edit" {
   assert_eq(session.snapshot().field().committed_document().text(), "日")
   assert_eq(host.updates.length(), 1)
 }
+
+///|
+test "Japanese preedit candidate rect, re-edit, focus switch, and cancel isolation" {
+  let (session, field) = adapter_test_session("")
+  let host = AdapterTestHost::new()
+  let binding = start_host_text(session, host, field.caret_rect().unwrap()).unwrap()
+  let preedit = adapter_event(
+    1L,
+    binding.epoch(),
+    @text_host.Preedit(text="にほんご", cursor=4),
+  )
+  assert_true(
+    apply_host_text_event(
+      session, host, binding, preedit, adapter_test_measure, adapter_test_admit,
+    )
+    is Ok(Applied(_)),
+  )
+  assert_true(session.snapshot().field().is_composing())
+  let geometry = adapter_event(
+    2L,
+    binding.epoch(),
+    @text_host.Geometry(
+      caret=adapter_rect(12.0, 2.0, 1.0, 16.0),
+      candidate=Some(adapter_rect(12.0, 18.0, 120.0, 24.0)),
+    ),
+  )
+  assert_true(
+    apply_host_text_event(
+      session, host, binding, geometry, adapter_test_measure, adapter_test_admit,
+    )
+    is Ok(Idle),
+  )
+  assert_eq(host.updates.length(), 3)
+  assert_eq(host.updates[2].1.left(), 12.0)
+  let foreign = @text_host.TextInputEvent::new(
+    @platform.WindowId::new(8),
+    3L,
+    binding.epoch(),
+    @text_host.Commit(text="誤"),
+  )
+  assert_true(
+    apply_host_text_event(
+      session, host, binding, foreign, adapter_test_measure, adapter_test_admit,
+    )
+    is Err(StaleWindow),
+  )
+  let stale = adapter_event(
+    4L,
+    binding.epoch() + 1UL,
+    @text_host.Commit(text="古"),
+  )
+  assert_true(
+    apply_host_text_event(
+      session, host, binding, stale, adapter_test_measure, adapter_test_admit,
+    )
+    is Err(StaleEpoch),
+  )
+  assert_true(session.snapshot().field().is_composing())
+  assert_eq(session.snapshot().field().committed_document().text(), "")
+  let commit = adapter_event(
+    5L,
+    binding.epoch(),
+    @text_host.Commit(text="日本語"),
+  )
+  assert_true(
+    apply_host_text_event(
+      session, host, binding, commit, adapter_test_measure, adapter_test_admit,
+    )
+    is Ok(Applied(_)),
+  )
+  assert_false(session.snapshot().field().is_composing())
+  assert_eq(session.snapshot().field().committed_document().text(), "日本語")
+  let reedit = adapter_event(
+    6L,
+    binding.epoch(),
+    @text_host.Preedit(text="へんかん", cursor=4),
+  )
+  assert_true(
+    apply_host_text_event(
+      session, host, binding, reedit, adapter_test_measure, adapter_test_admit,
+    )
+    is Ok(Applied(_)),
+  )
+  assert_true(session.snapshot().field().is_composing())
+  let cancel = adapter_event(7L, binding.epoch(), @text_host.Cancel)
+  assert_true(
+    apply_host_text_event(
+      session, host, binding, cancel, adapter_test_measure, adapter_test_admit,
+    )
+    is Ok(Applied(_)),
+  )
+  assert_false(session.snapshot().field().is_composing())
+  assert_eq(session.snapshot().field().committed_document().text(), "日本語")
+  let lost = adapter_event(8L, binding.epoch(), @text_host.FocusLost)
+  assert_true(
+    apply_host_text_event(
+      session, host, binding, lost, adapter_test_measure, adapter_test_admit,
+    )
+    is Ok(FocusLost),
+  )
+  assert_eq(host.ends.length(), 1)
+}

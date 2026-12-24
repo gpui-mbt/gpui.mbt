@@ -610,6 +610,7 @@ fn main {
   let mut log_path : String? = None
   let mut exit_code : Int32? = None
   let mut leftover : Int32? = None
+  let mut source_sha : String? = None
   let mut i = 1
   while i < args.length() {
     match args[i] {
@@ -640,6 +641,13 @@ fn main {
         }
         i += 2
       }
+      "--sha" => {
+        if i + 1 >= args.length() {
+          abort("missing value for --sha")
+        }
+        source_sha = Some(args[i + 1])
+        i += 2
+      }
       other => abort("unknown argument: " + other)
     }
   }
@@ -647,8 +655,17 @@ fn main {
     Some(p) => p
     None =>
       abort(
-        "usage: moon run scripts/verify_x11_smoke.mbtx -- --log <file> --exit-code <N> --leftover <N>",
+        "usage: moon run scripts/verify_x11_smoke.mbtx -- --log <file> --exit-code <N> --leftover <N> --sha <40hex>",
       )
+  }
+  let sha = match source_sha {
+    Some(value) =>
+      if value.length() == 40 {
+        value
+      } else {
+        abort("--sha must be a 40-char git SHA")
+      }
+    None => abort("missing required --sha <40hex>")
   }
   let ec = match exit_code {
     Some(v) => v
@@ -675,6 +692,6 @@ fn main {
     abort("X11 smoke verification failed")
   }
   println(
-    "X11_SMOKE_VERIFIER_PASS window=\{summary.expected_window} initial=\{summary.initial_width}x\{summary.initial_height} resized=\{summary.resized_width}x\{summary.resized_height} exit_code=\{ec} leftover=\{lo}",
+    "X11_SMOKE_VERIFIER_PASS window=\{summary.expected_window} initial=\{summary.initial_width}x\{summary.initial_height} resized=\{summary.resized_width}x\{summary.resized_height} exit_code=\{ec} leftover=\{lo} sha=\{sha}",
   )
 }

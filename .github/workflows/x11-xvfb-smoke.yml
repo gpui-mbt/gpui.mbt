@@ -33,19 +33,29 @@ jobs:
             xvfb xdotool x11-utils mesa-utils \
             libx11-dev libegl1-mesa-dev libgles2-mesa-dev libgl1-mesa-dri \
             libxkbcommon-dev libpango1.0-dev libfontconfig1-dev \
+            libwayland-dev libwayland-bin wayland-protocols \
+            libwayland-cursor0 libwayland-egl1 \
             fontconfig fonts-dejavu-core
           moon version --all
-      - name: Run X11 verifier, evidence emitter, and process-group self-tests
+      - name: Run X11, readback, IME, evidence, and process-group self-tests
         run: |
           mkdir -p _build/x11-xvfb-smoke
           moon update
           moon run scripts/verify_x11_smoke.mbtx -- --self-test
+          moon run scripts/verify_x11_readback.mbtx -- --self-test
+          moon run scripts/verify_ime.mbtx -- --self-test
           moon run scripts/emit_integration_evidence.mbtx -- --self-test
           bash scripts/run_x11_smoke_xvfb.sh --self-test-proc
       - name: Run real Xvfb + Mesa + xdotool X11 smoke verification
         run: |
           bash scripts/run_x11_smoke_xvfb.sh _build/x11-xvfb-smoke
-      - name: Emit measured integration evidence for X11 lifecycle
+      - name: Run real Xvfb + Mesa RGBA8 present_and_capture readback verification
+        run: |
+          bash scripts/run_x11_readback_xvfb.sh _build/x11-xvfb-smoke
+      - name: Run deterministic IME verifier (adapter, Ubuntu text-input-v1, X11 wire)
+        run: |
+          bash scripts/run_ime_verifier.sh _build/x11-xvfb-smoke
+      - name: Emit measured integration evidence for X11 lifecycle, readback, and IME
         if: success()
         run: |
           MOON_VER="$(moon version | head -n 1)"
@@ -60,16 +70,41 @@ jobs:
             --artifact "_build/x11-xvfb-smoke/verifier-result.txt" \
             --artifact "_build/x11-xvfb-smoke/x11-smoke.log" \
             --artifact "_build/x11-xvfb-smoke/renderer-meta.txt" \
+            --artifact "_build/x11-xvfb-smoke/readback-verifier-result.txt" \
+            --artifact "_build/x11-xvfb-smoke/x11-readback.log" \
+            --artifact "_build/x11-xvfb-smoke/readback-meta.txt" \
+            --artifact "_build/x11-xvfb-smoke/ime-verifier-result.txt" \
+            --artifact "_build/x11-xvfb-smoke/ime-results.txt" \
+            --artifact "_build/x11-xvfb-smoke/ime-commands.txt" \
             --lifecycle PASS \
-            --lifecycle-detail "Ubuntu 24.04 x64 Xvfb + Mesa software renderer: 480x280 -> click -> 640x360 -> post-resize frame -> char key -> Escape -> exit=0, leftover=0" \
+            --lifecycle-detail "Ubuntu 24.04 x64 Xvfb + Mesa software renderer: 480x280 -> click -> 640x360 -> post-resize frame -> char key -> Escape -> exit=0, leftover=0; verifier binds exit/leftover/sequence/pixels to the source SHA" \
             --lifecycle-evidence "verifier-result.txt" \
-            --readback NOT_RUN \
-            --readback-detail "dedicated RGBA8 readback verification not run in x11-xvfb-smoke job" \
-            --ime NOT_RUN \
-            --ime-detail "dedicated IME preedit/commit/cancel/focus verification not run in x11-xvfb-smoke job" \
+            --readback PASS \
+            --readback-detail "real Xvfb + Mesa software RGBA8 present_and_capture: known opaque background, asymmetric rect, clip region; initial/updated 220x140 and resized 280x180; two-window stored-frame isolation; 6 negative checks (stale frame, all-black, vertical/horizontal swap, wrong dimensions, wrong window); exit=0, leftover=0; structured READBACK_PASS bound to source SHA" \
+            --readback-evidence "readback-verifier-result.txt" \
+            --ime PASS \
+            --ime-detail "deterministic adapter/text/text_host/text_session/Ubuntu text-input-v1 IME/X11 direct-text wire tests (6 packages, 107 recorded cases); structured IME_VERIFIER_PASS bound to source SHA; scope=adapter-deterministic+ubuntu-protocol-decoder+x11-no-ime-session+x11-direct-text-commit; real physical-keyboard/OS IME = NOT_RUN because gpui.mbt X11 has no XIM/TextInput session ingress" \
+            --ime-evidence "ime-verifier-result.txt" \
+            --ime-adapter PASS \
+            --ime-adapter-detail "deterministic Japanese preedit, candidate rect, commit, cancel, re-edit, selection, focus loss, cross-window StaleWindow and StaleEpoch isolation across text_adapter/text/text_host/text_session" \
+            --ime-adapter-evidence "ime-verifier-result.txt" \
+            --ime-protocol PASS \
+            --ime-protocol-detail "deterministic Ubuntu Wayland zwp_text_input_manager_v1 decoder/transport tests via ubuntu/TextHostRoute (no live compositor)" \
+            --ime-protocol-evidence "ime-verifier-result.txt" \
+            --ime-direct-input PASS \
+            --ime-direct-input-detail "X11 direct keyboard UTF-8 text commit wire tests (x11_ime_session=unsupported; distinct from OS IME composition)" \
+            --ime-direct-input-evidence "ime-verifier-result.txt" \
+            --ime-os-real NOT_RUN \
+            --ime-os-real-detail "OS/physical-keyboard IME session NOT_RUN on Linux Xvfb/X11: gpui.mbt x11 and headless_egl backends have no XIM/TextInput session ingress; use ubuntu Wayland TextHostRoute on a live compositor (repro: bash scripts/run_ime_verifier.sh _build/ime-verifier for deterministic protocol checks) or macOS NSTextInputClient on Apple Silicon (repro: ./script/test_macos.sh)" \
+            --metric-kv "ime_adapter=PASS" \
+            --metric-kv "ime_protocol=PASS" \
+            --metric-kv "ime_direct_input=PASS" \
+            --metric-kv "ime_os_real=NOT_RUN" \
+            --metric-kv "ime_x11_session=unsupported" \
+            --metric-kv "ime_available_os_backends=ubuntu-wayland-text-input-v1,macos-nstextinputclient" \
             --output "_build/x11-xvfb-smoke/integration-evidence.json"
           cat "_build/x11-xvfb-smoke/integration-evidence.json"
-      - name: Upload X11 Xvfb smoke logs, metadata, verifier output, and evidence
+      - name: Upload X11 Xvfb smoke/readback/IME logs, metadata, verifier output, and evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

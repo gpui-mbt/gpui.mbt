@@ -1,0 +1,543 @@
+----
+import {
+  "moonbitlang/core/env",
+  "moonbitlang/x/fs",
+}
+----
+
+///|
+struct ReadbackSummary {
+  window : String
+  window2 : String
+  errors : Array[String]
+}
+
+///|
+fn rb_extract_kv(line : String, key : String) -> String? {
+  let prefix = key + "="
+  for token_view in line.split(" ") {
+    let token = token_view.to_owned()
+    if token.has_prefix(prefix) {
+      return Some(token[prefix.length():].to_owned())
+    }
+  }
+  None
+}
+
+///|
+fn rb_parse_int32(raw : String) -> Int32? {
+  if raw.length() == 0 {
+    return None
+  }
+  let mut neg = false
+  let mut idx = 0
+  if raw.has_prefix("-") {
+    neg = true
+    idx = 1
+    if raw.length() == 1 {
+      return None
+    }
+  }
+  let mut acc = 0
+  let slice = raw[idx:].to_owned()
+  for ch in slice {
+    let code = ch.to_int()
+    if code < 48 || code > 57 {
+      return None
+    }
+    acc = acc * 10 + (code - 48)
+  }
+  Some(if neg { -acc } else { acc })
+}
+
+///|
+fn rb_parse_positive_int32(raw : String?) -> Int32? {
+  match raw {
+    None => None
+    Some(s) =>
+      match rb_parse_int32(s) {
+        Some(v) if v > 0 => Some(v)
+        _ => None
+      }
+  }
+}
+
+///|
+fn rb_expect_kv(
+  errors : Array[String],
+  line : String,
+  key : String,
+  expected : String,
+  context : String,
+) -> Unit {
+  match rb_extract_kv(line, key) {
+    Some(actual) =>
+      if actual != expected {
+        errors.push(
+          context + ": " + key + "=" + actual + " expected=" + expected,
+        )
+      }
+    None => errors.push(context + ": missing " + key)
+  }
+}
+
+///|
+fn rb_expect_positive_int(
+  errors : Array[String],
+  line : String,
+  key : String,
+  expected : Int32,
+  context : String,
+) -> Unit {
+  match rb_parse_positive_int32(rb_extract_kv(line, key)) {
+    Some(actual) =>
+      if actual != expected {
+        errors.push(
+          context +
+          ": " +
+          key +
+          "=" +
+          actual.to_string() +
+          " expected=" +
+          expected.to_string(),
+        )
+      }
+    None => errors.push(context + ": missing or non-positive " + key)
+  }
+}
+
+///|
+/// Verify a structured `gpui_x11_readback` log. The only accepted proof is a
+/// successful process (exit 0, no leftover process group members), a complete
+/// sequence of measured check lines with exact expected values, all six
+/// negative checks detected, and a final `GPUI_X11_READBACK_PASS` line matching
+/// the measured window IDs and dimensions. Free-form failure text that merely
+/// quotes the pass marker is never accepted.
+fn verify_readback_log(
+  log_text : String,
+  exit_code : Int32,
+  leftover_processes : Int32,
+) -> ReadbackSummary {
+  let errors : Array[String] = []
+  let mut window = ""
+  let mut window2 = ""
+  let mut saw_started = false
+  let mut saw_initial = false
+  let mut saw_updated = false
+  let mut saw_resized = false
+  let mut saw_isolated = false
+  let mut saw_cross_window = false
+  let mut saw_pass = false
+  let mut saw_fail_line = false
+  let negative_seen : Map[String, Bool] = Map([])
+  let required_negative : Array[String] = [
+    "stale_frame",
+    "wrong_dimensions",
+    "wrong_window",
+    "all_black",
+    "swapped_vertical",
+    "swapped_horizontal",
+  ]
+
+  if exit_code != 0 {
+    errors.push("process exited with non-zero code \{exit_code}")
+  }
+  if leftover_processes != 0 {
+    errors.push("leftover processes detected: \{leftover_processes}")
+  }
+
+  for raw_line in log_text.split("\n") {
+    let line = raw_line.trim().to_owned()
+    if line.length() == 0 {
+      continue
+    }
+    if line.contains("READBACK_PASS") &&
+      !line.has_prefix("GPUI_X11_READBACK_PASS ") {
+      errors.push(
+        "success marker quoted outside structured pass record: " + line,
+      )
+      continue
+    }
+    if !line.has_prefix("GPUI_X11_READBACK") {
+      continue
+    }
+    if saw_pass {
+      errors.push("unexpected readback log line after PASS: " + line)
+      continue
+    }
+    if line.has_prefix("GPUI_X11_READBACK fail ") {
+      saw_fail_line = true
+      errors.push("failure reported: " + line)
+    } else if line.has_prefix("GPUI_X11_READBACK_PASS ") {
+      saw_pass = true
+      let line_window = rb_extract_kv(line, "window").unwrap_or("")
+      let line_window2 = rb_extract_kv(line, "window2").unwrap_or("")
+      if window == "" || line_window != window || line_window2 != window2 {
+        errors.push(
+          "PASS window ids do not match started line: got '\{line_window}' '\{line_window2}'",
+        )
+      }
+      rb_expect_kv(errors, line, "initial", "220x140", "PASS")
+      rb_expect_kv(errors, line, "initial_bytes", "123200", "PASS.initial")
+      rb_expect_kv(errors, line, "updated", "220x140", "PASS.updated")
+      rb_expect_kv(errors, line, "updated_bytes", "123200", "PASS.updated")
+      rb_expect_kv(errors, line, "resized", "280x180", "PASS.resized")
+      rb_expect_kv(errors, line, "resized_bytes", "201600", "PASS.resized")
+      rb_expect_kv(errors, line, "second", "180x120", "PASS.second")
+      rb_expect_kv(errors, line, "second_bytes", "86400", "PASS.second")
+      rb_expect_kv(errors, line, "negative", "6", "PASS")
+    } else if line.has_prefix("GPUI_X11_READBACK started ") {
+      if saw_started {
+        errors.push("duplicate started line")
+      }
+      let w1 = rb_extract_kv(line, "window").unwrap_or("")
+      let w2 = rb_extract_kv(line, "window2").unwrap_or("")
+      if w1 == "" || w2 == "" || w1 == w2 {
+        errors.push("started line missing distinct window IDs")
+      } else {
+        window = w1
+        window2 = w2
+      }
+      saw_started = true
+      rb_expect_positive_int(errors, line, "width", 220, "started")
+      rb_expect_positive_int(errors, line, "height", 140, "started")
+      rb_expect_positive_int(errors, line, "window2_width", 180, "started")
+      rb_expect_positive_int(errors, line, "window2_height", 120, "started")
+    } else if line.has_prefix("GPUI_X11_READBACK capture ") {
+      if saw_initial {
+        errors.push("duplicate initial capture line")
+      }
+      saw_initial = true
+      if rb_extract_kv(line, "window").unwrap_or("") != window || window == "" {
+        errors.push("initial capture belongs to unexpected window")
+      }
+      rb_expect_kv(errors, line, "phase", "initial", "capture")
+      rb_expect_positive_int(errors, line, "width", 220, "capture")
+      rb_expect_positive_int(errors, line, "height", 140, "capture")
+      rb_expect_positive_int(errors, line, "bytes", 123200, "capture")
+      rb_expect_kv(errors, line, "px_bg", "16,32,48,255", "capture")
+      rb_expect_kv(errors, line, "px_rect", "230,120,40,255", "capture")
+      rb_expect_kv(errors, line, "px_clip", "40,200,120,255", "capture")
+      rb_expect_kv(errors, line, "px_clip_out", "16,32,48,255", "capture")
+    } else if line.has_prefix("GPUI_X11_READBACK updated ") {
+      if saw_updated {
+        errors.push("duplicate updated frame line")
+      }
+      saw_updated = true
+      if rb_extract_kv(line, "window").unwrap_or("") != window || window == "" {
+        errors.push("updated capture belongs to unexpected window")
+      }
+      rb_expect_positive_int(errors, line, "width", 220, "updated")
+      rb_expect_positive_int(errors, line, "height", 140, "updated")
+      rb_expect_kv(errors, line, "px_rect", "80,220,240,255", "updated")
+      rb_expect_kv(errors, line, "px_old_absent", "true", "updated")
+    } else if line.has_prefix("GPUI_X11_READBACK resized ") {
+      if saw_resized {
+        errors.push("duplicate resized frame line")
+      }
+      saw_resized = true
+      if rb_extract_kv(line, "window").unwrap_or("") != window || window == "" {
+        errors.push("resized capture belongs to unexpected window")
+      }
+      rb_expect_positive_int(errors, line, "width", 280, "resized")
+      rb_expect_positive_int(errors, line, "height", 180, "resized")
+      rb_expect_positive_int(errors, line, "bytes", 201600, "resized")
+      rb_expect_kv(errors, line, "px_rect", "80,220,240,255", "resized")
+    } else if line.has_prefix("GPUI_X11_READBACK isolated ") {
+      if saw_isolated {
+        errors.push("duplicate isolated window line")
+      }
+      saw_isolated = true
+      if rb_extract_kv(line, "window").unwrap_or("") != window2 || window2 == "" {
+        errors.push("isolated capture belongs to unexpected window")
+      }
+      rb_expect_positive_int(errors, line, "width", 180, "isolated")
+      rb_expect_positive_int(errors, line, "height", 120, "isolated")
+      rb_expect_positive_int(errors, line, "bytes", 86400, "isolated")
+      rb_expect_kv(errors, line, "px_bg", "60,20,90,255", "isolated")
+      rb_expect_kv(errors, line, "px_rect", "200,200,40,255", "isolated")
+    } else if line.has_prefix("GPUI_X11_READBACK cross_window ") {
+      if saw_cross_window {
+        errors.push("duplicate cross_window line")
+      }
+      saw_cross_window = true
+      if rb_extract_kv(line, "window").unwrap_or("") != window || window == "" ||
+        rb_extract_kv(line, "window2").unwrap_or("") != window2 || window2 == "" {
+        errors.push("cross_window line window IDs mismatch")
+      }
+      rb_expect_kv(errors, line, "stored_w1_ok", "true", "cross_window")
+    } else if line.has_prefix("GPUI_X11_READBACK negative ") {
+      let case_name = rb_extract_kv(line, "case").unwrap_or("")
+      if case_name == "" {
+        errors.push("negative line missing case name")
+      } else if negative_seen.contains(case_name) {
+        errors.push("duplicate negative case: " + case_name)
+      } else {
+        negative_seen.set(case_name, true)
+      }
+      // A negative check proves that a bad buffer was rejected. Anything
+      // other than detected=true is a verification failure.
+      rb_expect_kv(errors, line, "detected", "true", "negative." + case_name)
+    } else if line.has_prefix("GPUI_X11_READBACK ") {
+      errors.push("unknown readback record: " + line)
+    }
+  }
+
+  if !saw_started {
+    errors.push("missing started line")
+  }
+  if !saw_initial {
+    errors.push("missing initial capture line")
+  }
+  if !saw_updated {
+    errors.push("missing updated frame line")
+  }
+  if !saw_resized {
+    errors.push("missing resized frame line")
+  }
+  if !saw_isolated {
+    errors.push("missing isolated second-window line")
+  }
+  if !saw_cross_window {
+    errors.push("missing cross_window stored readback line")
+  }
+  for name in required_negative {
+    if !negative_seen.contains(name) {
+      errors.push("missing negative case: " + name)
+    }
+  }
+  if !saw_pass && !saw_fail_line {
+    errors.push("missing GPUI_X11_READBACK_PASS line")
+  }
+  { window, window2, errors }
+}
+
+///|
+fn rb_sample_valid_log() -> String {
+  let text =
+    #|GPUI_X11_READBACK started window=1 window2=2 width=220 height=140 window2_width=180 window2_height=120
+  #|GPUI_X11_READBACK capture window=1 phase=initial width=220 height=140 bytes=123200 px_bg=16,32,48,255 px_rect=230,120,40,255 px_clip=40,200,120,255 px_clip_out=16,32,48,255
+  #|GPUI_X11_READBACK updated window=1 width=220 height=140 px_rect=80,220,240,255 px_old_absent=true
+  #|GPUI_X11_READBACK negative case=stale_frame detected=true
+  #|GPUI_X11_READBACK resized window=1 width=280 height=180 bytes=201600 px_rect=80,220,240,255
+  #|GPUI_X11_READBACK negative case=wrong_dimensions detected=true
+  #|GPUI_X11_READBACK negative case=wrong_window detected=true
+  #|GPUI_X11_READBACK isolated window=2 width=180 height=120 bytes=86400 px_bg=60,20,90,255 px_rect=200,200,40,255
+  #|GPUI_X11_READBACK cross_window window=1 window2=2 stored_w1_ok=true
+  #|GPUI_X11_READBACK negative case=all_black detected=true
+  #|GPUI_X11_READBACK negative case=swapped_vertical detected=true
+  #|GPUI_X11_READBACK negative case=swapped_horizontal detected=true
+  #|GPUI_X11_READBACK_PASS window=1 window2=2 initial=220x140 initial_bytes=123200 updated=220x140 updated_bytes=123200 resized=280x180 resized_bytes=201600 second=180x120 second_bytes=86400 negative=6
+  text
+}
+
+///|
+fn rb_run_case(
+  cases : Ref[Int],
+  name : String,
+  log_text : String,
+  exit_code : Int32,
+  leftover : Int32,
+  should_pass : Bool,
+) -> Unit {
+  let summary = verify_readback_log(log_text, exit_code, leftover)
+  let passed = summary.errors.length() == 0
+  if passed != should_pass {
+    abort(
+      "self-test " + name + " expected pass=" + should_pass.to_string() + " errors=" + summary.errors.join("; "),
+    )
+  }
+  cases.val += 1
+}
+
+///|
+fn rb_run_self_tests() -> Unit {
+  let cases : Ref[Int] = Ref(0)
+  let valid = rb_sample_valid_log()
+  rb_run_case(cases, "valid", valid, 0, 0, true)
+  rb_run_case(cases, "empty", "", 0, 0, false)
+  rb_run_case(cases, "nonzero_exit", valid, 1, 0, false)
+  rb_run_case(cases, "leftover", valid, 0, 1, false)
+  // A failure message that quotes the pass marker must not pass.
+  rb_run_case(
+    cases, "quoted_marker_failure",
+    "FAIL: expected READBACK_PASS after 0 frames\n", 0, 0, false,
+  )
+  rb_run_case(
+    cases, "quoted_marker_with_valid_prefix",
+    valid + "\nFAIL: READBACK_PASS was not expected\n", 0, 0, false,
+  )
+  // Old frame (stale color) must be rejected.
+  rb_run_case(
+    cases, "old_frame",
+    valid.replace_all(
+      old="px_rect=80,220,240,255 px_old_absent=true",
+      new="px_rect=230,120,40,255 px_old_absent=true",
+    ),
+    0, 0, false,
+  )
+  // All-black initial frame must be rejected.
+  rb_run_case(
+    cases, "all_black_pixels",
+    valid.replace_all(
+      old="px_bg=16,32,48,255 px_rect=230,120,40,255 px_clip=40,200,120,255 px_clip_out=16,32,48,255",
+      new="px_bg=0,0,0,255 px_rect=0,0,0,255 px_clip=0,0,0,255 px_clip_out=0,0,0,255",
+    ),
+    0, 0, false,
+  )
+  // Swapped window content.
+  rb_run_case(
+    cases, "swapped_windows",
+    valid.replace_all(
+      old="isolated window=2 width=180 height=120 bytes=86400 px_bg=60,20,90,255 px_rect=200,200,40,255",
+      new="isolated window=2 width=180 height=120 bytes=86400 px_bg=16,32,48,255 px_rect=230,120,40,255",
+    ),
+    0, 0, false,
+  )
+  // Wrong dimensions / byte length.
+  rb_run_case(
+    cases, "wrong_dimensions",
+    valid.replace_all(
+      old="resized window=1 width=280 height=180 bytes=201600",
+      new="resized window=1 width=220 height=140 bytes=123200",
+    ),
+    0, 0, false,
+  )
+  // Missing negative check must fail.
+  rb_run_case(
+    cases, "missing_negative",
+    valid.replace_all(
+      old="GPUI_X11_READBACK negative case=swapped_horizontal detected=true\n",
+      new="",
+    ),
+    0, 0, false,
+  )
+  // Negative check that did not detect the bad buffer must fail.
+  rb_run_case(
+    cases, "undetected_negative",
+    valid.replace_all(
+      old="negative case=all_black detected=true",
+      new="negative case=all_black detected=false",
+    ),
+    0, 0, false,
+  )
+  // Trailing line after PASS must fail.
+  rb_run_case(cases, "trailing_after_pass", valid + "\nGPUI_X11_READBACK fail late\n", 0, 0, false)
+  // Failure line inside an otherwise complete log must fail.
+  rb_run_case(
+    cases,
+    "fail_line",
+    valid.replace_all(
+      old="GPUI_X11_READBACK started",
+      new="GPUI_X11_READBACK fail injected",
+    ),
+    0, 0, false,
+  )
+  // Cross-window stored readback failure must fail.
+  rb_run_case(
+    cases, "cross_window_mix",
+    valid.replace_all(
+      old="stored_w1_ok=true",
+      new="stored_w1_ok=false",
+    ),
+    0, 0, false,
+  )
+  // Duplicate pass line must fail.
+  rb_run_case(
+    cases,
+    "duplicate_pass",
+    valid + "\n" + "GPUI_X11_READBACK_PASS window=1 window2=2 initial=220x140 initial_bytes=123200 updated=220x140 updated_bytes=123200 resized=280x180 resized_bytes=201600 second=180x120 second_bytes=86400 negative=6",
+    0, 0, false,
+  )
+  println("X11_READBACK_VERIFIER_SELF_TEST_PASS cases=" + cases.val.to_string())
+}
+
+///|
+fn main {
+  let args = @env.args()
+  if args.length() >= 2 && args[1] == "--self-test" {
+    rb_run_self_tests()
+    return
+  }
+  let mut log_path : String? = None
+  let mut exit_code : Int32? = None
+  let mut leftover : Int32? = None
+  let mut source_sha : String? = None
+  let mut i = 1
+  while i < args.length() {
+    match args[i] {
+      "--log" => {
+        if i + 1 >= args.length() {
+          abort("missing value for --log")
+        }
+        log_path = Some(args[i + 1])
+        i += 2
+      }
+      "--exit-code" => {
+        if i + 1 >= args.length() {
+          abort("missing value for --exit-code")
+        }
+        exit_code = rb_parse_int32(args[i + 1])
+        if exit_code is None {
+          abort("invalid integer for --exit-code: " + args[i + 1])
+        }
+        i += 2
+      }
+      "--leftover" => {
+        if i + 1 >= args.length() {
+          abort("missing value for --leftover")
+        }
+        leftover = rb_parse_int32(args[i + 1])
+        if leftover is None {
+          abort("invalid integer for --leftover: " + args[i + 1])
+        }
+        i += 2
+      }
+      "--sha" => {
+        if i + 1 >= args.length() {
+          abort("missing value for --sha")
+        }
+        source_sha = Some(args[i + 1])
+        i += 2
+      }
+      other => abort("unknown argument: " + other)
+    }
+  }
+  let path = match log_path {
+    Some(p) => p
+    None =>
+      abort(
+        "usage: moon run scripts/verify_x11_readback.mbtx -- --log <file> --exit-code <N> --leftover <N> --sha <40hex>",
+      )
+  }
+  let sha = match source_sha {
+    Some(value) =>
+      if value.length() == 40 {
+        value
+      } else {
+        abort("--sha must be a 40-char git SHA")
+      }
+    None => abort("missing required --sha <40hex>")
+  }
+  let ec = match exit_code {
+    Some(v) => v
+    None => abort("missing required --exit-code <N> (refusing to assume 0)")
+  }
+  let lo = match leftover {
+    Some(v) => v
+    None => abort("missing required --leftover <N> (refusing to assume 0)")
+  }
+  let log_text = @fs.read_file_to_string(path) catch {
+    _ => abort("failed to read \{path}")
+  }
+  let summary = verify_readback_log(log_text, ec, lo)
+  if summary.errors.length() > 0 {
+    for err in summary.errors {
+      println("FAIL: " + err)
+    }
+    abort("X11 readback verification failed")
+  }
+  println(
+    "READBACK_PASS window=\{summary.window} window2=\{summary.window2} initial=220x140 initial_bytes=123200 updated=220x140 updated_bytes=123200 resized=280x180 resized_bytes=201600 second=180x120 second_bytes=86400 negative=6 exit_code=\{ec} leftover=\{lo} sha=\{sha}",
+  )
+}
