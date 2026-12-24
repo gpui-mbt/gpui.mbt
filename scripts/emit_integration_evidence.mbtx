@@ -1291,7 +1291,7 @@ fn run_self_test() -> Unit {
   match
     render_evidence_json(
       sha, false, None, true, "linux", "x64", tc, "x11-egl", deps,
-      quoted_readback, three_checks,
+      quoted_readback, three_checks, [],
     ) {
     Err(_) => passed += 1
     Ok(_) => abort("case 13 should reject failure text quoting READBACK_PASS")
@@ -1311,7 +1311,7 @@ fn run_self_test() -> Unit {
   match
     render_evidence_json(
       sha, false, None, true, "linux", "x64", tc, "x11-egl", deps,
-      other_run_readback, three_checks,
+      other_run_readback, three_checks, [],
     ) {
     Err(_) => passed += 1
     Ok(_) => abort("case 14 should reject readback evidence from another run SHA")
@@ -1331,7 +1331,7 @@ fn run_self_test() -> Unit {
   match
     render_evidence_json(
       sha, false, None, true, "linux", "x64", tc, "x11-egl", deps,
-      modified_readback, three_checks,
+      modified_readback, three_checks, [],
     ) {
     Err(_) => passed += 1
     Ok(_) => abort("case 15 should reject modified readback measurements")
@@ -1351,7 +1351,7 @@ fn run_self_test() -> Unit {
   match
     render_evidence_json(
       sha, false, None, true, "linux", "x64", tc, "x11-egl", deps,
-      swapped_ime_art, three_checks,
+      swapped_ime_art, three_checks, [],
     ) {
     Err(_) => passed += 1
     Ok(_) => abort("case 16 should reject swapped readback log for gpui.text.ime")
@@ -1374,7 +1374,7 @@ fn run_self_test() -> Unit {
   match
     render_evidence_json(
       sha, false, None, true, "linux", "x64", tc, "x11-egl", deps,
-      overclaim_ime, three_checks,
+      overclaim_ime, three_checks, [],
     ) {
     Err(_) => passed += 1
     Ok(_) => abort("case 17 should reject real_physical_ime=PASS overclaim")
@@ -1394,7 +1394,7 @@ fn run_self_test() -> Unit {
   match
     render_evidence_json(
       sha, false, None, true, "linux", "x64", tc, "x11-egl", deps,
-      other_run_ime, three_checks,
+      other_run_ime, three_checks, [],
     ) {
     Err(_) => passed += 1
     Ok(_) => abort("case 18 should reject IME evidence from another run SHA")
@@ -1414,7 +1414,7 @@ fn run_self_test() -> Unit {
   match
     render_evidence_json(
       sha, false, None, true, "linux", "x64", tc, "x11-egl", deps,
-      quoted_lifecycle, three_checks,
+      quoted_lifecycle, three_checks, [],
     ) {
     Err(_) => passed += 1
     Ok(_) => abort("case 19 should reject failure text quoting lifecycle marker")
@@ -1434,7 +1434,7 @@ fn run_self_test() -> Unit {
   match
     render_evidence_json(
       sha, false, None, true, "linux", "x64", tc, "x11-egl", deps,
-      other_run_lifecycle, three_checks,
+      other_run_lifecycle, three_checks, [],
     ) {
     Err(_) => passed += 1
     Ok(_) => abort("case 20 should reject lifecycle evidence from another run SHA")
@@ -1454,7 +1454,7 @@ fn run_self_test() -> Unit {
   match
     render_evidence_json(
       sha, false, None, true, "linux", "x64", tc, "x11-egl", deps,
-      incomplete_readback, three_checks,
+      incomplete_readback, three_checks, [],
     ) {
     Err(_) => passed += 1
     Ok(_) => abort("case 21 should reject READBACK_PASS missing measured fields")
