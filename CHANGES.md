@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+## 0.11.0 - 2026-12-30
+
+### Added
+
+- Bundle generated Wayland `xdg-shell` and `text-input-v1` protocol C/H stubs (`ubuntu/xdg-shell-client-protocol.h`, `ubuntu/xdg-shell-protocol.c`, `ubuntu/text-input-v1-client-protocol.h`, `ubuntu/text-input-v1-protocol.c`) in the published `f4ah6o/gpui` package so downstream consumers can build without running `wayland-scanner` beforehand; `scripts/prepare_ubuntu.sh` reuses bundled stubs unless `--force` is passed.
+- Lift the single-live-window limit in `ubuntu` Wayland backend (`ubuntu/backend.c`, `ubuntu/backend.mbt`) to support up to 32 concurrent live windows per `Host` with isolated creation, rendering, EGL surfaces, input focus, metrics, readback, and teardown.
+- Add backwards-compatible `visible~ : Bool = true` optional parameter to `ubuntu.Host::create_window` and add `ubuntu.Host::set_visible` with `@platform.VisibilityChanged` event decoding (tag 14).
+
+### Fixed
+
+- Isolate Wayland/EGL/GLES2/xkbcommon link flags from `ubuntu/moon.pkg` into `script/linux_text_cc.sh` (appended only on Linux when `libwayland-dev` is installed and stripped on Darwin or headless Linux without `libwayland-dev`), and guard `ubuntu/backend.c` and bundled protocol C stubs with `__has_include` fallbacks so Darwin and `libwayland-dev`-less Linux environments build cleanly without leaking Wayland linker flags.
+
+### Previous Unreleased Notes
+
 ### Fixed
 
 - Add real Xvfb/Mesa X11 RGBA8 readback verification (`examples/x11_readback`, `scripts/run_x11_readback_xvfb.sh`, `scripts/verify_x11_readback.mbtx`): opaque background, asymmetric rectangle, clipped region, updated frame, resize, two-window stored-frame isolation, and six rejected negative buffers; only a source-SHA-bound structured `READBACK_PASS` record is accepted.

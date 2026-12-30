@@ -1,6 +1,6 @@
 ///|
-/// Explicitly stopped, UI-owner-thread Ubuntu/Wayland backend. One host and
-/// one live window are supported. Native tokens remain private.
+/// Explicitly stopped, UI-owner-thread Ubuntu/Wayland backend. One host
+/// supports multiple concurrent live windows. Native tokens remain private.
 pub struct Host {
   priv token : Int32
   priv mut stopped : Bool
@@ -61,13 +61,21 @@ extern "C" fn native_exit(host : Int32) -> Int32 = "gpui_exit"
 
 ///|
 #borrow(title)
-extern "C" fn native_create(
+extern "C" fn native_create_v2(
   host : Int32,
   width : Int32,
   height : Int32,
   title : Bytes,
   length : Int32,
-) -> Int32 = "gpui_create"
+  visible : Int32,
+) -> Int32 = "gpui_create_v2"
+
+///|
+extern "C" fn native_set_visible(
+  host : Int32,
+  window : Int32,
+  visible : Int32,
+) -> Int32 = "gpui_set_visible"
 
 ///|
 extern "C" fn native_close(host : Int32, window : Int32) -> Int32 = "gpui_close"
@@ -465,14 +473,46 @@ pub fn Host::create_window(
   width : Int32,
   height : Int32,
   title : String,
+  visible~ : Bool = true,
 ) -> Result[@platform.WindowId, @diagnostics.FrameworkError] {
   let bytes = @utf8.encode(title)
-  let id = native_create(self.token, width, height, bytes, bytes.length())
+  let id = native_create_v2(
+    self.token,
+    width,
+    height,
+    bytes,
+    bytes.length(),
+    if visible {
+      1
+    } else {
+      0
+    },
+  )
   if id > 0 {
     Ok(@platform.WindowId::new(id.to_int64()))
   } else {
     Err(backend_error(-id, "create_window"))
   }
+}
+
+///|
+pub fn Host::set_visible(
+  self : Host,
+  window : @platform.WindowId,
+  visible : Bool,
+) -> Result[Unit, @diagnostics.FrameworkError] {
+  outcome(
+    native_set_visible(
+      self.token,
+      window.value().to_int(),
+      if visible {
+        1
+      } else {
+        0
+      },
+    ),
+    "set_visible",
+  )
 }
 
 ///|
@@ -649,6 +689,7 @@ fn decode_event(data : FixedArray[Double]) -> @platform.EventKind? {
             ),
           )
       }
+    14 => Some(@platform.VisibilityChanged(detail != 0))
     _ => None
   }
 }
@@ -943,6 +984,29 @@ fn decode_v2_event(
       )
     }
     Ok(decode_event(data))
+  } else if data[0] == 14.0 {
+    if !exact_i32(data[1]) ||
+      data[1] < 1.0 ||
+      !exact_i32(data[2]) ||
+      data[2] < 1.0 ||
+      data[3].is_nan() ||
+      data[3].is_inf() ||
+      data[3] <= 0.0 ||
+      data[6] != 0.0 ||
+      data[7] != 0.0 ||
+      (data[8] != 0.0 && data[8] != 1.0) ||
+      !exact_i32(data[9]) ||
+      data[9] < 0.0 ||
+      data[9] > 15.0 {
+      return Err(
+        native_text_decode_error(
+          @diagnostics.InvalidInput,
+          operation,
+          "invalid visibility event fields",
+        ),
+      )
+    }
+    Ok(Some(@platform.VisibilityChanged(data[8] != 0.0)))
   } else {
     match decode_event(data) {
       Some(kind) => Ok(Some(kind))
