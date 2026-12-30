@@ -684,7 +684,7 @@ test "Wayland E2E multi-window isolation and visibility API" {
     let w2 = require_ok(host.create_window(200, 150, "win-2"))
     assert_true(w1 != w2)
     let (m1w, m1h, m1s) = require_ok(host.window_metrics(w1))
-    let (m2w, m2h, m2s) = require_ok(host.window_metrics(w2))
+    let (m2w, m2h, _) = require_ok(host.window_metrics(w2))
     assert_eq(m1w, 160.0)
     assert_eq(m1h, 120.0)
     assert_eq(m2w, 200.0)
