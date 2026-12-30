@@ -692,8 +692,12 @@ test "Wayland E2E multi-window isolation and visibility API" {
     let (c1w, c1h, px1) = require_ok(
       host.present_and_capture(w1, solid_snapshot(m1w, m1h, m1s, 255, 0, 0)),
     )
+    let (m2w_cap, m2h_cap, m2s_cap) = require_ok(host.window_metrics(w2))
     let (c2w, c2h, px2) = require_ok(
-      host.present_and_capture(w2, solid_snapshot(m2w, m2h, m2s, 0, 0, 255)),
+      host.present_and_capture(
+        w2,
+        solid_snapshot(m2w_cap, m2h_cap, m2s_cap, 0, 0, 255),
+      ),
     )
     assert_true(c1w > 0 && c1h > 0 && c2w > 0 && c2h > 0)
     let mid1 = (c1h / 2 * c1w + c1w / 2) * 4
@@ -703,7 +707,8 @@ test "Wayland E2E multi-window isolation and visibility API" {
     // Destroy w1 and verify w2 continues rendering cleanly
     require_ok(host.destroy_window(w1))
     ignore(require_ok(host.dispatch(0)))
-    require_ok(host.present(w2, solid_snapshot(m2w, m2h, m2s, 0, 255, 0)))
+    let (m2w2, m2h2, m2s2) = require_ok(host.window_metrics(w2))
+    require_ok(host.present(w2, solid_snapshot(m2w2, m2h2, m2s2, 0, 255, 0)))
     let mut w2_done = false
     for _i = 0; _i < 40 && !w2_done; _i = _i + 1 {
       for ev in require_ok(host.dispatch(100)) {

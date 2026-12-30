@@ -99,7 +99,7 @@ for arg in "$@"; do
   case "$arg" in
     -c|-E|-S|-M|-MM) is_compile_only=1 ;;
     -lwayland-client|-lwayland-cursor|-lwayland-egl|-lEGL|-lGLESv2|-lxkbcommon) has_wayland_flag=1 ;;
-    */ubuntu/*|ubuntu/*|*/ubuntu.o|*/ubuntu_*.o|ubuntu.o|ubuntu_*.o) wants_ubuntu_wayland=1 ;;
+    */_build/*/ubuntu/*|_build/*/ubuntu/*|ubuntu/*.o|*/ubuntu.o|*/ubuntu_*.o|ubuntu.o|ubuntu_*.o) wants_ubuntu_wayland=1 ;;
   esac
 done
 

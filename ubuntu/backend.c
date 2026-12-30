@@ -2979,9 +2979,11 @@ static int stale_direct_record(const struct host *h, int slot) {
   const struct direct_event_meta *meta = &h->direct_queue[slot];
   if (meta->revoked)
     return 1;
+  int focus_win =
+      h->keyboard_focus_window ? h->keyboard_focus_window : h->window;
   if (meta->composition_epoch &&
       (meta->composition_epoch != h->ime.epoch || !h->ime.composition_enabled ||
-       h->queue[slot][1] != h->window))
+       h->queue[slot][1] != focus_win))
     return 1;
   if (h->state != 0 && (meta->direct_origin || h->ime.ever_enabled))
     return 1;
@@ -3180,7 +3182,7 @@ int32_t gpui_recover(int32_t token, int32_t window) {
     return s;
   }
   if (target)
-    select_window(h, target);
+    return select_window(h, target);
   return GPUI_OK;
 }
 int32_t gpui_capability(int32_t token, int32_t capability) {
