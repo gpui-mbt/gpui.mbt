@@ -54,6 +54,8 @@ static int editor_ordinary_valid(const struct host *h, int slot) {
         data[8] == direct->text_length && !data[6] && !data[7] &&
         direct_utf8_valid(direct->text, direct->text_length);
   }
+  if (kind == 14)
+    return !data[6] && !data[7] && editor_exact_int(data[8], 0, 1);
   if (!editor_exact_int(data[8], 0, INT_MAX))
     return 0;
   if (kind == 1)

@@ -182,12 +182,19 @@ test "input translation retains logical pointer, scroll, focus and modifiers" {
   buffer[1] = 1.0
   buffer[2] = 1.0
   buffer[3] = 1.0
+  buffer[6] = 0.0
+  buffer[7] = 0.0
   buffer[8] = 1.0
   buffer[9] = 0.0
   match decode_v2_event(buffer, text, "next_event") {
     Ok(Some(@platform.VisibilityChanged(true))) => ()
     _ => fail("v2 visibility event decode")
   }
+  buffer[8] = 2.0
+  assert_true(decode_v2_event(buffer, text, "next_event") is Err(_))
+  buffer[0] = 15.0
+  buffer[8] = 0.0
+  assert_true(decode_v2_event(buffer, text, "next_event") is Err(_))
 }
 
 ///|

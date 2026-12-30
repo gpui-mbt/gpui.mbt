@@ -21,28 +21,26 @@ if [ "$host_os" = "Darwin" ]; then
   # On macOS, Linux-only Wayland/EGL/xkb/Pango flags must not leak into the
   # linker when compiling or linking packages that depend on Linux stubs.
   exec_darwin() {
+    set -- ${CPPFLAGS:-} "$@" ${CFLAGS:-} ${LDFLAGS:-}
     if [ -f "$compiler" ]; then
       exec "$compiler" "$@"
     else
       exec $compiler "$@"
     fi
   }
-  filtered=""
-  for arg in "$@"; do
+  n=$#
+  while [ "$n" -gt 0 ]; do
+    arg=$1
+    shift
     case "$arg" in
       -lwayland-client|-lwayland-cursor|-lwayland-egl|-lEGL|-lGLESv2|-lxkbcommon)
         ;;
       *)
-        filtered="$filtered
-$arg"
+        set -- "$@" "$arg"
         ;;
     esac
+    n=$((n - 1))
   done
-  old_ifs=$IFS
-  IFS='
-'
-  set -- ${CPPFLAGS:-} $filtered ${CFLAGS:-} ${LDFLAGS:-}
-  IFS=$old_ifs
   exec_darwin "$@"
 fi
 
@@ -100,8 +98,8 @@ has_wayland_flag=0
 for arg in "$@"; do
   case "$arg" in
     -c|-E|-S|-M|-MM) is_compile_only=1 ;;
-    -lwayland-client|-lwayland-cursor|-lwayland-egl) has_wayland_flag=1 ;;
-    *ubuntu*) wants_ubuntu_wayland=1 ;;
+    -lwayland-client|-lwayland-cursor|-lwayland-egl|-lEGL|-lGLESv2|-lxkbcommon) has_wayland_flag=1 ;;
+    */ubuntu/*|ubuntu/*|*/ubuntu.o|*/ubuntu_*.o|ubuntu.o|ubuntu_*.o) wants_ubuntu_wayland=1 ;;
   esac
 done
 
@@ -120,21 +118,17 @@ fi
 # caller's flags, then the project's CFLAGS/LDFLAGS and the discovered libs.
 main() {
   if [ "$is_compile_only" -eq 0 ] && [ "$has_wayland_flag" -eq 1 ] && [ "$wayland_available" -eq 0 ]; then
-    filtered=""
-    for arg in "$@"; do
+    n=$#
+    while [ "$n" -gt 0 ]; do
+      arg=$1
+      shift
       case "$arg" in
-        -lwayland-client|-lwayland-cursor|-lwayland-egl) ;;
-        *)
-          filtered="$filtered
-$arg"
-          ;;
+        -lwayland-client|-lwayland-cursor|-lwayland-egl|-lEGL|-lGLESv2|-lxkbcommon) ;;
+        *) set -- "$@" "$arg" ;;
       esac
+      n=$((n - 1))
     done
-    old_ifs=$IFS
-    IFS='
-'
-    set -- $cflags ${CPPFLAGS:-} $filtered ${CFLAGS:-} ${LDFLAGS:-} $libs
-    IFS=$old_ifs
+    set -- $cflags ${CPPFLAGS:-} "$@" ${CFLAGS:-} ${LDFLAGS:-} $libs
   else
     set -- $cflags ${CPPFLAGS:-} "$@" ${CFLAGS:-} ${LDFLAGS:-} $libs $wayland_libs
   fi

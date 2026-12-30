@@ -686,19 +686,22 @@ static void clear_active_window_fields(struct host *h) {
   for (int i = 0; i < OUTPUT_CAPACITY; ++i)
     h->outputs[i].entered = 0;
 }
-static void select_window(struct host *h, struct wl_window *w) {
+static int select_window(struct host *h, struct wl_window *w) {
   if (h->active_win == w) {
     if (w && h->egl != EGL_NO_DISPLAY && h->context != EGL_NO_CONTEXT &&
         h->egl_surface != EGL_NO_SURFACE &&
-        eglGetCurrentSurface(EGL_DRAW) != h->egl_surface)
-      (void)eglMakeCurrent(h->egl, h->egl_surface, h->egl_surface, h->context);
-    return;
+        eglGetCurrentSurface(EGL_DRAW) != h->egl_surface) {
+      if (!eglMakeCurrent(h->egl, h->egl_surface, h->egl_surface, h->context))
+        return eglGetError() == EGL_CONTEXT_LOST ? GPUI_DEVICE_LOST
+                                                 : GPUI_SURFACE_LOST;
+    }
+    return GPUI_OK;
   }
   sync_active_to_window(h);
   h->active_win = w;
   if (!w) {
     clear_active_window_fields(h);
-    return;
+    return GPUI_OK;
   }
   h->window = w->id;
   h->surface = w->surface;
@@ -723,8 +726,12 @@ static void select_window(struct host *h, struct wl_window *w) {
     h->outputs[i].entered = w->output_entered[i];
   if (h->egl != EGL_NO_DISPLAY && h->context != EGL_NO_CONTEXT &&
       h->egl_surface != EGL_NO_SURFACE &&
-      eglGetCurrentSurface(EGL_DRAW) != h->egl_surface)
-    (void)eglMakeCurrent(h->egl, h->egl_surface, h->egl_surface, h->context);
+      eglGetCurrentSurface(EGL_DRAW) != h->egl_surface) {
+    if (!eglMakeCurrent(h->egl, h->egl_surface, h->egl_surface, h->context))
+      return eglGetError() == EGL_CONTEXT_LOST ? GPUI_DEVICE_LOST
+                                               : GPUI_SURFACE_LOST;
+  }
+  return GPUI_OK;
 }
 static struct wl_window *find_window_by_id(struct host *h, int id) {
   if (id <= 0)
@@ -796,10 +803,8 @@ static int window_check(int token, int window, struct host **out) {
   if (window <= 0)
     return GPUI_STALE;
   struct wl_window *w = find_window_by_id(h, window);
-  if (w) {
-    select_window(h, w);
-    return GPUI_OK;
-  }
+  if (w)
+    return select_window(h, w);
   return h->window && h->window == window ? GPUI_OK : GPUI_STALE;
 }
 static void cancel_key_repeat(struct host *h) {
@@ -1722,9 +1727,11 @@ static void pointer_enter(void *d, struct wl_pointer *p, uint32_t serial,
 }
 static void pointer_leave(void *d, struct wl_pointer *p, uint32_t serial,
                           struct wl_surface *s) {
-  UNUSED(s);
   struct host *h = d;
   if (p != h->pointer)
+    return;
+  struct wl_window *w = find_window_by_surface(h, s);
+  if (h->pointer_focus_window && (!w || w->id != h->pointer_focus_window))
     return;
   h->pointer_inside = 0;
   h->pointer_focus_current = 0;
@@ -1852,10 +1859,10 @@ static void keyboard_leave(void *d, struct wl_keyboard *k, uint32_t serial,
   if (k != h->keyboard)
     return;
   struct wl_window *w = find_window_by_surface(h, s);
-  if (!w)
-    w = find_window_by_id(h, h->keyboard_focus_window);
+  if (h->keyboard_focus_window && (!w || w->id != h->keyboard_focus_window))
+    return;
   if (w)
-    select_window(h, w);
+    (void)select_window(h, w);
   ime_invalidate(h, 1, 1);
   h->ime.composition_direct_pending = 0;
   reset_direct_text(h, 1, 0);
@@ -2738,7 +2745,9 @@ int32_t gpui_set_visible(int32_t token, int32_t window, int32_t visible) {
       return s;
     if (h->keyboard_focus_window == window) {
       ime_invalidate(h, 1, 1);
-      cancel_key_repeat(h);
+      h->ime.composition_direct_pending = 0;
+      reset_direct_text(h, 1, 0);
+      h->modifiers = 0;
       h->keyboard_focus_window = 0;
       h->keyboard_focus_current = 0;
       invalidate_input_serial(h, INPUT_SERIAL_KEYBOARD);
@@ -3055,7 +3064,9 @@ int32_t gpui_direct_keyboard_text_mode(int32_t token, int32_t window,
       !h->ime.composition_enabled && !h->ime.requested &&
       h->ime.phase == IME_DEACTIVATING) {
     if (h->state) return GPUI_STOPPING;
-    if (!h->keyboard_focus_current) return GPUI_UNSUPPORTED;
+    if (!h->keyboard_focus_current ||
+        (h->keyboard_focus_window && h->keyboard_focus_window != window))
+      return GPUI_UNSUPPORTED;
     status = require_direct_keyboard(h);
     if (status) return status;
     h->ime.composition_direct_pending = 1;
@@ -3066,7 +3077,8 @@ int32_t gpui_direct_keyboard_text_mode(int32_t token, int32_t window,
       return GPUI_BUSY;
     if (h->state != 0)
       return GPUI_STOPPING;
-    if (!h->keyboard_focus_current)
+    if (!h->keyboard_focus_current ||
+        (h->keyboard_focus_window && h->keyboard_focus_window != window))
       return GPUI_UNSUPPORTED;
     status = require_direct_keyboard(h);
     if (status)
@@ -3089,7 +3101,8 @@ int32_t gpui_direct_keyboard_text_epoch(int32_t token, int32_t window) {
     return -GPUI_RESOURCE;
   if (h->state != 0)
     return -GPUI_STOPPING;
-  if (!h->direct_enabled || !h->keyboard_focus_current)
+  if (!h->direct_enabled || !h->keyboard_focus_current ||
+      (h->keyboard_focus_window && h->keyboard_focus_window != window))
     return -GPUI_UNSUPPORTED;
   return h->direct_epoch;
 }
@@ -3120,12 +3133,19 @@ static int submit_frame(struct host *h) {
 #undef GPUI_RENDER_EXPORT
 int32_t gpui_recover(int32_t token, int32_t window) {
   struct host *h;
-  int s = window_check(token, window, &h);
+  int s = check(token, &h);
   if (s)
     return s;
+  if (window <= 0)
+    return GPUI_STALE;
+  struct wl_window *target = find_window_by_id(h, window);
+  if (target)
+    (void)select_window(h, target);
+  else if (!h->window || h->window != window)
+    return GPUI_STALE;
   if (h->state)
     return GPUI_STOPPING;
-  struct wl_window *target = h->active_win;
+  target = h->active_win;
   sync_active_to_window(h);
   for (int i = 0; i < MAX_WL_WINDOWS; ++i) {
     if (h->windows[i].frame) {

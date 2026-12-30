@@ -5,9 +5,15 @@ set -eu
 cd "$(dirname "$0")/.."
 
 force=0
-if [ "${1:-}" = "--force" ]; then
-  force=1
-fi
+for arg in "$@"; do
+  case "$arg" in
+    --force) force=1 ;;
+    *)
+      printf '%s\n' "usage: $0 [--force]" >&2
+      exit 2
+      ;;
+  esac
+done
 
 if [ "$force" -eq 0 ] &&
    [ -r ubuntu/xdg-shell-client-protocol.h ] &&

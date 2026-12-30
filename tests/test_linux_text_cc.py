@@ -226,10 +226,16 @@ class LinuxTextCCWrapperTests(unittest.TestCase):
             env={
                 "GPUI_LINUX_TEXT_HOST_OS": "Darwin",
                 "PKG_CONFIG": str(self.root / "missing-pkg-config"),
+                "CPPFLAGS": "-DA -DB",
+                "CFLAGS": "-O2 -g",
+                "LDFLAGS": "-L/a -L/b",
             },
         )
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.captured(), ["app.o", "-lpthread", "-lm"])
+        self.assertEqual(
+            self.captured(),
+            ["-DA", "-DB", "app.o", "-lpthread", "-lm", "-O2", "-g", "-L/a", "-L/b"],
+        )
 
     def test_linux_without_wayland_dev_strips_wayland_libs(self) -> None:
         result = self.run_wrapper(
@@ -237,17 +243,64 @@ class LinuxTextCCWrapperTests(unittest.TestCase):
             "-lwayland-client",
             "-lwayland-cursor",
             "-lwayland-egl",
+            "-lEGL",
+            "-lGLESv2",
+            "-lxkbcommon",
             "-lpthread",
             env={
                 "GPUI_LINUX_TEXT_HOST_OS": "Linux",
                 "PKG_CONFIG": self.pkg_config(),
+                "CFLAGS": "-O2 -g",
+                "LDFLAGS": "-L/a -L/b",
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        captured = self.captured()
+        for forbidden in (
+            "-lwayland-client",
+            "-lwayland-cursor",
+            "-lwayland-egl",
+            "-lEGL",
+            "-lGLESv2",
+            "-lxkbcommon",
+        ):
+            self.assertNotIn(forbidden, captured)
+        self.assertIn("-lpthread", captured)
+        self.assertIn("-O2", captured)
+        self.assertIn("-g", captured)
+        self.assertIn("-L/a", captured)
+        self.assertIn("-L/b", captured)
+
+    def test_non_ubuntu_path_with_ubuntu_dir_does_not_link_wayland(self) -> None:
+        wayland_pkg = write_tool(
+            self.root / "fake-wayland-pkg-config-2",
+            """#!/bin/sh
+case "$1" in
+  --atleast-version=1.50) exit 0 ;;
+  --exists) exit 0 ;;
+  --cflags) printf '%s\\n' "-I/fake/pango" ;;
+  --libs)
+    if [ "$2" = "wayland-client" ]; then
+      printf '%s\\n' "-lwayland-client -lwayland-cursor -lwayland-egl -lEGL -lGLESv2 -lxkbcommon"
+    else
+      printf '%s\\n' "-lpangoft2 -lfontconfig"
+    fi
+    ;;
+  *) exit 9 ;;
+esac
+""",
+        )
+        result = self.run_wrapper(
+            "/home/ubuntu/workspace/app.o",
+            "-lpthread",
+            env={
+                "GPUI_LINUX_TEXT_HOST_OS": "Linux",
+                "PKG_CONFIG": str(wayland_pkg),
             },
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         captured = self.captured()
         self.assertNotIn("-lwayland-client", captured)
-        self.assertNotIn("-lwayland-cursor", captured)
-        self.assertNotIn("-lwayland-egl", captured)
         self.assertIn("-lpthread", captured)
 
     def test_linux_with_wayland_dev_links_ubuntu_targets(self) -> None:

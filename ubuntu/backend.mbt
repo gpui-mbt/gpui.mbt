@@ -984,6 +984,29 @@ fn decode_v2_event(
       )
     }
     Ok(decode_event(data))
+  } else if data[0] == 14.0 {
+    if !exact_i32(data[1]) ||
+      data[1] < 1.0 ||
+      !exact_i32(data[2]) ||
+      data[2] < 1.0 ||
+      data[3].is_nan() ||
+      data[3].is_inf() ||
+      data[3] <= 0.0 ||
+      data[6] != 0.0 ||
+      data[7] != 0.0 ||
+      (data[8] != 0.0 && data[8] != 1.0) ||
+      !exact_i32(data[9]) ||
+      data[9] < 0.0 ||
+      data[9] > 15.0 {
+      return Err(
+        native_text_decode_error(
+          @diagnostics.InvalidInput,
+          operation,
+          "invalid visibility event fields",
+        ),
+      )
+    }
+    Ok(Some(@platform.VisibilityChanged(data[8] != 0.0)))
   } else {
     match decode_event(data) {
       Some(kind) => Ok(Some(kind))
