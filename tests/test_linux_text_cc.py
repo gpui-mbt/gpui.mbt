@@ -212,6 +212,96 @@ class LinuxTextCCWrapperTests(unittest.TestCase):
             self.assertTrue(os.access(path, os.X_OK), f"{path} is not executable")
             self.assertEqual(path.read_text().splitlines()[0], "#!/bin/sh")
 
+    def test_darwin_strips_wayland_flags_without_pkg_config(self) -> None:
+        result = self.run_wrapper(
+            "app.o",
+            "-lwayland-client",
+            "-lwayland-cursor",
+            "-lwayland-egl",
+            "-lEGL",
+            "-lGLESv2",
+            "-lxkbcommon",
+            "-lpthread",
+            "-lm",
+            env={
+                "GPUI_LINUX_TEXT_HOST_OS": "Darwin",
+                "PKG_CONFIG": str(self.root / "missing-pkg-config"),
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.captured(), ["app.o", "-lpthread", "-lm"])
+
+    def test_linux_without_wayland_dev_strips_wayland_libs(self) -> None:
+        result = self.run_wrapper(
+            "_build/ubuntu/test.o",
+            "-lwayland-client",
+            "-lwayland-cursor",
+            "-lwayland-egl",
+            "-lpthread",
+            env={
+                "GPUI_LINUX_TEXT_HOST_OS": "Linux",
+                "PKG_CONFIG": self.pkg_config(),
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        captured = self.captured()
+        self.assertNotIn("-lwayland-client", captured)
+        self.assertNotIn("-lwayland-cursor", captured)
+        self.assertNotIn("-lwayland-egl", captured)
+        self.assertIn("-lpthread", captured)
+
+    def test_linux_with_wayland_dev_links_ubuntu_targets(self) -> None:
+        wayland_pkg = write_tool(
+            self.root / "fake-wayland-pkg-config",
+            """#!/bin/sh
+case "$1" in
+  --atleast-version=1.50) exit 0 ;;
+  --exists) exit 0 ;;
+  --cflags) printf '%s\\n' "-I/fake/pango" ;;
+  --libs)
+    if [ "$2" = "wayland-client" ]; then
+      printf '%s\\n' "-lwayland-client -lwayland-cursor -lwayland-egl -lEGL -lGLESv2 -lxkbcommon"
+    else
+      printf '%s\\n' "-lpangoft2 -lfontconfig"
+    fi
+    ;;
+  *) exit 9 ;;
+esac
+""",
+        )
+        result = self.run_wrapper(
+            "_build/native/debug/test/ubuntu/ubuntu.o",
+            "-lpthread",
+            env={
+                "GPUI_LINUX_TEXT_HOST_OS": "Linux",
+                "PKG_CONFIG": str(wayland_pkg),
+            },
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        captured = self.captured()
+        self.assertIn("-lwayland-client", captured)
+        self.assertIn("-lwayland-cursor", captured)
+        self.assertIn("-lwayland-egl", captured)
+        self.assertIn("-lEGL", captured)
+        self.assertIn("-lGLESv2", captured)
+        self.assertIn("-lxkbcommon", captured)
+
+    def test_ubuntu_manifest_does_not_unconditionally_link_wayland(self) -> None:
+        ubuntu_pkg = (ROOT / "ubuntu" / "moon.pkg").read_text(encoding="utf-8")
+        self.assertNotIn("-lwayland-client", ubuntu_pkg)
+        self.assertNotIn("-lwayland-cursor", ubuntu_pkg)
+        self.assertNotIn("-lwayland-egl", ubuntu_pkg)
+        for stub in (
+            "xdg-shell-client-protocol.h",
+            "xdg-shell-protocol.c",
+            "text-input-v1-client-protocol.h",
+            "text-input-v1-protocol.c",
+        ):
+            self.assertTrue(
+                (ROOT / "ubuntu" / stub).is_file(),
+                f"bundled protocol stub missing: ubuntu/{stub}",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
