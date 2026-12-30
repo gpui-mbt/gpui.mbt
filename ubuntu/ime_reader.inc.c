@@ -36,7 +36,7 @@ static int editor_exact_int(double value, int low, int high) {
 }
 static int editor_ordinary_valid(const struct host *h, int slot) {
   const double *data = h->queue[slot];
-  if (!editor_exact_int(data[0], 1, 13) ||
+  if (!editor_exact_int(data[0], 1, 14) ||
       !editor_exact_int(data[1], 1, INT_MAX) ||
       !editor_exact_int(data[2], 1, INT_MAX) ||
       !isfinite(data[3]) || data[3] <= 0 ||

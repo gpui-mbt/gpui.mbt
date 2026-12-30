@@ -24,6 +24,9 @@ int32_t gpui_state(int32_t host);
 int32_t gpui_owner_thread_check(int32_t host);
 int32_t gpui_create(int32_t host, int32_t width, int32_t height,
                     const uint8_t *title, int32_t length);
+int32_t gpui_create_v2(int32_t host, int32_t width, int32_t height,
+                       const uint8_t *title, int32_t length, int32_t visible);
+int32_t gpui_set_visible(int32_t host, int32_t window, int32_t visible);
 int32_t gpui_close(int32_t host, int32_t window);
 int32_t gpui_destroy(int32_t host, int32_t window);
 int32_t gpui_title(int32_t host, int32_t window, const uint8_t *title,

@@ -173,6 +173,21 @@ test "input translation retains logical pointer, scroll, focus and modifiers" {
   buffer[0] = 6.0
   buffer[8] = 0.0
   assert_true(decode_event(buffer) is Some(@platform.FocusChanged(false)))
+  buffer[0] = 14.0
+  buffer[8] = 1.0
+  assert_true(decode_event(buffer) is Some(@platform.VisibilityChanged(true)))
+  buffer[8] = 0.0
+  assert_true(decode_event(buffer) is Some(@platform.VisibilityChanged(false)))
+  let text = Bytes::make(DIRECT_TEXT_MAX_BYTES, (0).to_byte())
+  buffer[1] = 1.0
+  buffer[2] = 1.0
+  buffer[3] = 1.0
+  buffer[8] = 1.0
+  buffer[9] = 0.0
+  match decode_v2_event(buffer, text, "next_event") {
+    Ok(Some(@platform.VisibilityChanged(true))) => ()
+    _ => fail("v2 visibility event decode")
+  }
 }
 
 ///|
@@ -629,5 +644,116 @@ test "Wayland E2E lifecycle, stale snapshots, completion, recovery and stress" {
     require_ok(@conformance.check_host(host))
     let restarted = require_ok(Host::start())
     require_ok(restarted.stop())
+  }
+}
+
+///|
+fn solid_snapshot(
+  w : Double,
+  h : Double,
+  scale : Double,
+  r : Int32,
+  g : Int32,
+  b : Int32,
+) -> @scene.SceneSnapshot {
+  let viewport = rect(w, h)
+  let color = match @primitives.Color::rgba(r, g, b, 255) {
+    Ok(c) => c
+    Err(_) => abort("fixture")
+  }
+  let scene = @scene.Scene::new([@scene.PaintCommand::quad(1, viewport, color)])
+  match scene.snapshot_v1(viewport, scale) {
+    Ok(s) => s
+    Err(_) => abort("fixture")
+  }
+}
+
+///|
+test "Wayland E2E multi-window isolation and visibility API" {
+  if @env.get_env_var("GPUI_UBUNTU_E2E") == Some("1") {
+    let host = require_ok(Host::start())
+    // 1. Multi-window concurrent creation, metrics, pixel isolation, and independent teardown
+    let w1 = require_ok(host.create_window(160, 120, "win-1"))
+    let w2 = require_ok(host.create_window(200, 150, "win-2"))
+    assert_true(w1 != w2)
+    let (m1w, m1h, m1s) = require_ok(host.window_metrics(w1))
+    let (m2w, m2h, m2s) = require_ok(host.window_metrics(w2))
+    assert_eq(m1w, 160.0)
+    assert_eq(m1h, 120.0)
+    assert_eq(m2w, 200.0)
+    assert_eq(m2h, 150.0)
+    let (c1w, c1h, px1) = require_ok(
+      host.present_and_capture(w1, solid_snapshot(m1w, m1h, m1s, 255, 0, 0)),
+    )
+    let (c2w, c2h, px2) = require_ok(
+      host.present_and_capture(w2, solid_snapshot(m2w, m2h, m2s, 0, 0, 255)),
+    )
+    assert_true(c1w > 0 && c1h > 0 && c2w > 0 && c2h > 0)
+    let mid1 = (c1h / 2 * c1w + c1w / 2) * 4
+    let mid2 = (c2h / 2 * c2w + c2w / 2) * 4
+    assert_true(px1[mid1].to_int() > 200 && px1[mid1 + 2].to_int() < 50)
+    assert_true(px2[mid2 + 2].to_int() > 200 && px2[mid2].to_int() < 50)
+    // Destroy w1 and verify w2 continues rendering cleanly
+    require_ok(host.destroy_window(w1))
+    ignore(require_ok(host.dispatch(0)))
+    require_ok(host.present(w2, solid_snapshot(m2w, m2h, m2s, 0, 255, 0)))
+    let mut w2_done = false
+    for _i = 0; _i < 40 && !w2_done; _i = _i + 1 {
+      for ev in require_ok(host.dispatch(100)) {
+        if ev.window() == w2 && ev.kind() is @platform.FrameCompleted {
+          w2_done = true
+        }
+      }
+    }
+    assert_true(w2_done)
+    require_ok(host.destroy_window(w2))
+    // 2. Hidden creation (visible=false) and set_visible toggling
+    let wh = require_ok(
+      host.create_window(160, 120, "hidden-win", visible=false),
+    )
+    require_ok(host.set_title(wh, "hidden-updated"))
+    require_ok(host.set_size(wh, 180, 130))
+    let (hw, hh, hs) = require_ok(host.window_metrics(wh))
+    assert_eq(hw, 180.0)
+    assert_eq(hh, 130.0)
+    require_ok(host.present(wh, solid_snapshot(hw, hh, hs, 40, 180, 60)))
+    let mut hidden_done = false
+    for ev in require_ok(host.dispatch(0)) {
+      if ev.window() == wh && ev.kind() is @platform.FrameCompleted {
+        hidden_done = true
+      }
+    }
+    assert_true(hidden_done)
+    require_ok(host.set_visible(wh, true))
+    let mut saw_show = false
+    for ev in require_ok(host.dispatch(0)) {
+      if ev.window() == wh && ev.kind() is @platform.VisibilityChanged(true) {
+        saw_show = true
+      }
+    }
+    assert_true(saw_show)
+    let (sw, sh, ss) = require_ok(host.window_metrics(wh))
+    require_ok(host.present(wh, solid_snapshot(sw, sh, ss, 200, 100, 20)))
+    let mut shown_done = false
+    for _i = 0; _i < 40 && !shown_done; _i = _i + 1 {
+      for ev in require_ok(host.dispatch(100)) {
+        if ev.window() == wh && ev.kind() is @platform.FrameCompleted {
+          shown_done = true
+        }
+      }
+    }
+    assert_true(shown_done)
+    require_ok(host.set_visible(wh, false))
+    // Idempotent hide
+    require_ok(host.set_visible(wh, false))
+    let mut saw_hide = false
+    for ev in require_ok(host.dispatch(0)) {
+      if ev.window() == wh && ev.kind() is @platform.VisibilityChanged(false) {
+        saw_hide = true
+      }
+    }
+    assert_true(saw_hide)
+    require_ok(host.destroy_window(wh))
+    require_ok(host.stop())
   }
 }

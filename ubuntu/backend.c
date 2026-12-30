@@ -1,5 +1,414 @@
 #define _POSIX_C_SOURCE 200809L
 #include "backend.h"
+#if defined(__linux__) && defined(__has_include)
+#if __has_include(<wayland-client.h>) && __has_include(<wayland-cursor.h>) && \
+    __has_include(<wayland-egl.h>) && __has_include(<EGL/egl.h>) && \
+    __has_include(<GLES2/gl2.h>) && __has_include(<xkbcommon/xkbcommon.h>) && \
+    __has_include(<xkbcommon/xkbcommon-compose.h>)
+#define GPUI_UBUNTU_HAVE_WAYLAND 1
+#endif
+#endif
+
+#ifndef GPUI_UBUNTU_HAVE_WAYLAND
+#define GPUI_UBUNTU_UNUSED(x) (void)(x)
+int32_t gpui_start(int32_t abi) {
+  GPUI_UBUNTU_UNUSED(abi);
+  return -GPUI_UNSUPPORTED;
+}
+int32_t gpui_stop(int32_t host) {
+  GPUI_UBUNTU_UNUSED(host);
+  return GPUI_STALE;
+}
+int32_t gpui_wake(int32_t host) {
+  GPUI_UBUNTU_UNUSED(host);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_exit(int32_t host) {
+  GPUI_UBUNTU_UNUSED(host);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_state(int32_t host) {
+  GPUI_UBUNTU_UNUSED(host);
+  return 2;
+}
+int32_t gpui_owner_thread_check(int32_t host) {
+  GPUI_UBUNTU_UNUSED(host);
+  return GPUI_STALE;
+}
+int32_t gpui_create(int32_t host, int32_t width, int32_t height,
+                    const uint8_t *title, int32_t length) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(width);
+  GPUI_UBUNTU_UNUSED(height);
+  GPUI_UBUNTU_UNUSED(title);
+  GPUI_UBUNTU_UNUSED(length);
+  return -GPUI_UNSUPPORTED;
+}
+int32_t gpui_create_v2(int32_t host, int32_t width, int32_t height,
+                       const uint8_t *title, int32_t length, int32_t visible) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(width);
+  GPUI_UBUNTU_UNUSED(height);
+  GPUI_UBUNTU_UNUSED(title);
+  GPUI_UBUNTU_UNUSED(length);
+  GPUI_UBUNTU_UNUSED(visible);
+  return -GPUI_UNSUPPORTED;
+}
+int32_t gpui_set_visible(int32_t host, int32_t window, int32_t visible) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  GPUI_UBUNTU_UNUSED(visible);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_close(int32_t host, int32_t window) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_destroy(int32_t host, int32_t window) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_title(int32_t host, int32_t window, const uint8_t *title,
+                   int32_t length) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  GPUI_UBUNTU_UNUSED(title);
+  GPUI_UBUNTU_UNUSED(length);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_size(int32_t host, int32_t window, int32_t width, int32_t height) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  GPUI_UBUNTU_UNUSED(width);
+  GPUI_UBUNTU_UNUSED(height);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_metrics(int32_t host, int32_t window, double *metrics) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  GPUI_UBUNTU_UNUSED(metrics);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_output_snapshot_v1(int32_t abi, int32_t host, double *records,
+                                int32_t capacity) {
+  GPUI_UBUNTU_UNUSED(abi);
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(records);
+  GPUI_UBUNTU_UNUSED(capacity);
+  return -GPUI_UNSUPPORTED;
+}
+int32_t gpui_dispatch(int32_t host, int32_t timeout_ms) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(timeout_ms);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_next(int32_t host, double *event) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(event);
+  return -GPUI_UNSUPPORTED;
+}
+int32_t gpui_next_v2(int32_t abi, int32_t host, double *event,
+                     int32_t event_capacity, uint8_t *text,
+                     int32_t text_capacity) {
+  GPUI_UBUNTU_UNUSED(abi);
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(event);
+  GPUI_UBUNTU_UNUSED(event_capacity);
+  GPUI_UBUNTU_UNUSED(text);
+  GPUI_UBUNTU_UNUSED(text_capacity);
+  return -GPUI_UNSUPPORTED;
+}
+int32_t gpui_direct_keyboard_text_mode(int32_t host, int32_t window,
+                                       int32_t enabled) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  GPUI_UBUNTU_UNUSED(enabled);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_direct_keyboard_text_epoch(int32_t host, int32_t window) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  return -GPUI_UNSUPPORTED;
+}
+int32_t gpui_direct_keyboard_text_active(int32_t host) {
+  GPUI_UBUNTU_UNUSED(host);
+  return -GPUI_UNSUPPORTED;
+}
+int32_t gpui_text_composition_mode(int32_t host, int32_t window,
+                                   int32_t enabled) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  GPUI_UBUNTU_UNUSED(enabled);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_text_composition_caret(int32_t host, int32_t window, int32_t x,
+                                    int32_t y, int32_t width, int32_t height) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  GPUI_UBUNTU_UNUSED(x);
+  GPUI_UBUNTU_UNUSED(y);
+  GPUI_UBUNTU_UNUSED(width);
+  GPUI_UBUNTU_UNUSED(height);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_text_composition_finish(int32_t host, int32_t window,
+                                     int32_t commit) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  GPUI_UBUNTU_UNUSED(commit);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_text_composition_active(int32_t host) {
+  GPUI_UBUNTU_UNUSED(host);
+  return -GPUI_UNSUPPORTED;
+}
+int32_t gpui_test_post_composition(int32_t host, int32_t window, int32_t kind,
+                                   const uint8_t *text, int32_t length,
+                                   int32_t cursor_utf16) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  GPUI_UBUNTU_UNUSED(kind);
+  GPUI_UBUNTU_UNUSED(text);
+  GPUI_UBUNTU_UNUSED(length);
+  GPUI_UBUNTU_UNUSED(cursor_utf16);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_text_session_begin(int32_t host, int32_t window,
+                                const uint8_t *text, int32_t length,
+                                int32_t cursor, int32_t anchor, int32_t x,
+                                int32_t y, int32_t width, int32_t height) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  GPUI_UBUNTU_UNUSED(text);
+  GPUI_UBUNTU_UNUSED(length);
+  GPUI_UBUNTU_UNUSED(cursor);
+  GPUI_UBUNTU_UNUSED(anchor);
+  GPUI_UBUNTU_UNUSED(x);
+  GPUI_UBUNTU_UNUSED(y);
+  GPUI_UBUNTU_UNUSED(width);
+  GPUI_UBUNTU_UNUSED(height);
+  return -GPUI_UNSUPPORTED;
+}
+int32_t gpui_text_session_update(int32_t host, int32_t window, int32_t epoch,
+                                 const uint8_t *text, int32_t length,
+                                 int32_t cursor, int32_t anchor, int32_t x,
+                                 int32_t y, int32_t width, int32_t height,
+                                 int32_t external_edit) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  GPUI_UBUNTU_UNUSED(epoch);
+  GPUI_UBUNTU_UNUSED(text);
+  GPUI_UBUNTU_UNUSED(length);
+  GPUI_UBUNTU_UNUSED(cursor);
+  GPUI_UBUNTU_UNUSED(anchor);
+  GPUI_UBUNTU_UNUSED(x);
+  GPUI_UBUNTU_UNUSED(y);
+  GPUI_UBUNTU_UNUSED(width);
+  GPUI_UBUNTU_UNUSED(height);
+  GPUI_UBUNTU_UNUSED(external_edit);
+  return -GPUI_UNSUPPORTED;
+}
+int32_t gpui_text_session_cancel(int32_t host, int32_t window, int32_t epoch) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  GPUI_UBUNTU_UNUSED(epoch);
+  return -GPUI_UNSUPPORTED;
+}
+int32_t gpui_text_session_end(int32_t host, int32_t window, int32_t epoch) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  GPUI_UBUNTU_UNUSED(epoch);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_text_session_panel(int32_t host, int32_t window, int32_t epoch,
+                                int32_t visible) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  GPUI_UBUNTU_UNUSED(epoch);
+  GPUI_UBUNTU_UNUSED(visible);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_next_editor(int32_t abi, int32_t host, double *event,
+                         int32_t event_capacity, uint8_t *text,
+                         int32_t text_capacity) {
+  GPUI_UBUNTU_UNUSED(abi);
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(event);
+  GPUI_UBUNTU_UNUSED(event_capacity);
+  GPUI_UBUNTU_UNUSED(text);
+  GPUI_UBUNTU_UNUSED(text_capacity);
+  return -GPUI_UNSUPPORTED;
+}
+int32_t gpui_present(int32_t host, int32_t window, const double *data,
+                     int32_t length) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  GPUI_UBUNTU_UNUSED(data);
+  GPUI_UBUNTU_UNUSED(length);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_present_v2(int32_t abi, int32_t host, int32_t window,
+                        const double *data, int32_t length,
+                        const uint8_t *text, int32_t text_length) {
+  GPUI_UBUNTU_UNUSED(abi);
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  GPUI_UBUNTU_UNUSED(data);
+  GPUI_UBUNTU_UNUSED(length);
+  GPUI_UBUNTU_UNUSED(text);
+  GPUI_UBUNTU_UNUSED(text_length);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_present_v3(int32_t abi, int32_t host, int32_t window,
+                        const double *data, int32_t length,
+                        const uint8_t *text, int32_t text_length) {
+  GPUI_UBUNTU_UNUSED(abi);
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  GPUI_UBUNTU_UNUSED(data);
+  GPUI_UBUNTU_UNUSED(length);
+  GPUI_UBUNTU_UNUSED(text);
+  GPUI_UBUNTU_UNUSED(text_length);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_present_v4(int32_t abi, int32_t host, int32_t window,
+                        const double *data, int32_t length,
+                        const uint8_t *text, int32_t text_length) {
+  GPUI_UBUNTU_UNUSED(abi);
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  GPUI_UBUNTU_UNUSED(data);
+  GPUI_UBUNTU_UNUSED(length);
+  GPUI_UBUNTU_UNUSED(text);
+  GPUI_UBUNTU_UNUSED(text_length);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_present_v5(int32_t abi, int32_t host, int32_t window,
+                        const double *data, int32_t length,
+                        const uint8_t *text, int32_t text_length) {
+  GPUI_UBUNTU_UNUSED(abi);
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  GPUI_UBUNTU_UNUSED(data);
+  GPUI_UBUNTU_UNUSED(length);
+  GPUI_UBUNTU_UNUSED(text);
+  GPUI_UBUNTU_UNUSED(text_length);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_present_v6(int32_t abi, int32_t host, int32_t window,
+                        const double *data, int32_t length,
+                        const uint8_t *text, int32_t text_length) {
+  GPUI_UBUNTU_UNUSED(abi);
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  GPUI_UBUNTU_UNUSED(data);
+  GPUI_UBUNTU_UNUSED(length);
+  GPUI_UBUNTU_UNUSED(text);
+  GPUI_UBUNTU_UNUSED(text_length);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_present_capture_v6(int32_t abi, int32_t host, int32_t window,
+                                const double *data, int32_t length,
+                                const uint8_t *text, int32_t text_length) {
+  GPUI_UBUNTU_UNUSED(abi);
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  GPUI_UBUNTU_UNUSED(data);
+  GPUI_UBUNTU_UNUSED(length);
+  GPUI_UBUNTU_UNUSED(text);
+  GPUI_UBUNTU_UNUSED(text_length);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_upload_image_v1(int32_t host, int32_t resource_id_lo,
+                             int32_t resource_id_hi, int32_t frame_index,
+                             int32_t width, int32_t height,
+                             const uint8_t *rgba, int32_t length) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(resource_id_lo);
+  GPUI_UBUNTU_UNUSED(resource_id_hi);
+  GPUI_UBUNTU_UNUSED(frame_index);
+  GPUI_UBUNTU_UNUSED(width);
+  GPUI_UBUNTU_UNUSED(height);
+  GPUI_UBUNTU_UNUSED(rgba);
+  GPUI_UBUNTU_UNUSED(length);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_release_image_v1(int32_t host, int32_t resource_id_lo,
+                              int32_t resource_id_hi) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(resource_id_lo);
+  GPUI_UBUNTU_UNUSED(resource_id_hi);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_capture_frame_metrics_v1(int32_t host, int32_t window,
+                                      double *output) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  GPUI_UBUNTU_UNUSED(output);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_capture_frame_copy_v1(int32_t host, int32_t window,
+                                   uint8_t *output, int32_t capacity) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  GPUI_UBUNTU_UNUSED(output);
+  GPUI_UBUNTU_UNUSED(capacity);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_test_frame_metrics_v1(int32_t host, int32_t window,
+                                   double *output) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  GPUI_UBUNTU_UNUSED(output);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_test_frame_copy_v1(int32_t host, int32_t window,
+                                uint8_t *output, int32_t capacity) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  GPUI_UBUNTU_UNUSED(output);
+  GPUI_UBUNTU_UNUSED(capacity);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_recover(int32_t host, int32_t window) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(window);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_capability(int32_t host, int32_t capability) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(capability);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_read_clipboard(int32_t host) {
+  GPUI_UBUNTU_UNUSED(host);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_clipboard_length(int32_t host) {
+  GPUI_UBUNTU_UNUSED(host);
+  return -GPUI_UNSUPPORTED;
+}
+int32_t gpui_clipboard_copy(int32_t host, uint8_t *bytes, int32_t capacity) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(bytes);
+  GPUI_UBUNTU_UNUSED(capacity);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_write_clipboard(int32_t host, const uint8_t *bytes,
+                             int32_t length) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(bytes);
+  GPUI_UBUNTU_UNUSED(length);
+  return GPUI_UNSUPPORTED;
+}
+int32_t gpui_set_cursor(int32_t host, int32_t cursor) {
+  GPUI_UBUNTU_UNUSED(host);
+  GPUI_UBUNTU_UNUSED(cursor);
+  return GPUI_UNSUPPORTED;
+}
+#else
 #include "../platform/linux_text/linux_text.h"
 #include "xdg-shell-client-protocol.h"
 #include "text-input-v1-client-protocol.h"
@@ -28,6 +437,7 @@
 #include <xkbcommon/xkbcommon-compose.h>
 
 #define QUEUE_CAPACITY 1024
+#define MAX_WL_WINDOWS 32
 #define OUTPUT_CAPACITY GPUI_OUTPUT_CAPACITY
 #define CLIPBOARD_LIMIT (16 * 1024 * 1024)
 #define CLIPBOARD_TIMEOUT_MS 3000
@@ -79,6 +489,22 @@ enum input_serial_origin {
   INPUT_SERIAL_POINTER,
   INPUT_SERIAL_KEYBOARD
 };
+struct wl_window {
+  int id;
+  struct wl_surface *surface;
+  struct xdg_surface *xdg;
+  struct xdg_toplevel *toplevel;
+  struct wl_callback *frame;
+  struct wl_egl_window *egl_window;
+  EGLSurface egl_surface;
+  int width, height, pending_width, pending_height, scale, configured;
+  int visible;
+  char *title;
+  uint8_t *frame_pixels;
+  int frame_width, frame_height, frame_scale;
+  double px, py;
+  int output_entered[OUTPUT_CAPACITY];
+};
 struct host {
   int token, window, state, wake_fd, error;
   pthread_t owner;
@@ -99,6 +525,7 @@ struct host {
   int input_serial_window;
   enum input_serial_origin input_serial_origin;
   int pointer_inside, pointer_focus_current, keyboard_focus_current;
+  int pointer_focus_window, keyboard_focus_window;
   struct wl_cursor_theme *cursor_theme;
   struct wl_cursor *cursors[3];
   struct wl_surface *cursor_surface;
@@ -119,6 +546,8 @@ struct host {
   int repeat_rate, repeat_delay;
   struct key_repeat repeat;
   struct output outputs[OUTPUT_CAPACITY];
+  struct wl_window windows[MAX_WL_WINDOWS];
+  struct wl_window *active_win;
   struct wl_surface *surface;
   struct xdg_surface *xdg;
   struct xdg_toplevel *toplevel;
@@ -213,11 +642,165 @@ int32_t gpui_owner_thread_check(int32_t token) {
   struct host *h;
   return check(token, &h);
 }
+static void sync_active_to_window(struct host *h) {
+  struct wl_window *w = h->active_win;
+  if (!w)
+    return;
+  w->id = h->window;
+  w->surface = h->surface;
+  w->xdg = h->xdg;
+  w->toplevel = h->toplevel;
+  w->frame = h->frame;
+  w->egl_window = h->egl_window;
+  w->egl_surface = h->egl_surface;
+  w->width = h->width;
+  w->height = h->height;
+  w->pending_width = h->pending_width;
+  w->pending_height = h->pending_height;
+  w->scale = h->scale;
+  w->configured = h->configured;
+  w->frame_pixels = h->frame_pixels;
+  w->frame_width = h->frame_width;
+  w->frame_height = h->frame_height;
+  w->frame_scale = h->frame_scale;
+  w->px = h->px;
+  w->py = h->py;
+  for (int i = 0; i < OUTPUT_CAPACITY; ++i)
+    w->output_entered[i] = h->outputs[i].entered;
+}
+static void clear_active_window_fields(struct host *h) {
+  h->window = 0;
+  h->surface = NULL;
+  h->xdg = NULL;
+  h->toplevel = NULL;
+  h->frame = NULL;
+  h->egl_window = NULL;
+  h->egl_surface = EGL_NO_SURFACE;
+  h->width = h->height = 0;
+  h->pending_width = h->pending_height = 0;
+  h->scale = 1;
+  h->configured = 0;
+  h->frame_pixels = NULL;
+  h->frame_width = h->frame_height = h->frame_scale = 0;
+  h->px = h->py = 0;
+  for (int i = 0; i < OUTPUT_CAPACITY; ++i)
+    h->outputs[i].entered = 0;
+}
+static void select_window(struct host *h, struct wl_window *w) {
+  if (h->active_win == w) {
+    if (w && h->egl != EGL_NO_DISPLAY && h->context != EGL_NO_CONTEXT &&
+        h->egl_surface != EGL_NO_SURFACE &&
+        eglGetCurrentSurface(EGL_DRAW) != h->egl_surface)
+      (void)eglMakeCurrent(h->egl, h->egl_surface, h->egl_surface, h->context);
+    return;
+  }
+  sync_active_to_window(h);
+  h->active_win = w;
+  if (!w) {
+    clear_active_window_fields(h);
+    return;
+  }
+  h->window = w->id;
+  h->surface = w->surface;
+  h->xdg = w->xdg;
+  h->toplevel = w->toplevel;
+  h->frame = w->frame;
+  h->egl_window = w->egl_window;
+  h->egl_surface = w->egl_surface;
+  h->width = w->width;
+  h->height = w->height;
+  h->pending_width = w->pending_width;
+  h->pending_height = w->pending_height;
+  h->scale = w->scale > 0 ? w->scale : 1;
+  h->configured = w->configured;
+  h->frame_pixels = w->frame_pixels;
+  h->frame_width = w->frame_width;
+  h->frame_height = w->frame_height;
+  h->frame_scale = w->frame_scale;
+  h->px = w->px;
+  h->py = w->py;
+  for (int i = 0; i < OUTPUT_CAPACITY; ++i)
+    h->outputs[i].entered = w->output_entered[i];
+  if (h->egl != EGL_NO_DISPLAY && h->context != EGL_NO_CONTEXT &&
+      h->egl_surface != EGL_NO_SURFACE &&
+      eglGetCurrentSurface(EGL_DRAW) != h->egl_surface)
+    (void)eglMakeCurrent(h->egl, h->egl_surface, h->egl_surface, h->context);
+}
+static struct wl_window *find_window_by_id(struct host *h, int id) {
+  if (id <= 0)
+    return NULL;
+  for (int i = 0; i < MAX_WL_WINDOWS; ++i)
+    if (h->windows[i].id == id)
+      return &h->windows[i];
+  return NULL;
+}
+static struct wl_window *find_window_by_surface(struct host *h,
+                                                struct wl_surface *surface) {
+  if (!surface)
+    return NULL;
+  sync_active_to_window(h);
+  for (int i = 0; i < MAX_WL_WINDOWS; ++i)
+    if (h->windows[i].surface == surface)
+      return &h->windows[i];
+  return NULL;
+}
+static struct wl_window *find_window_by_xdg(struct host *h,
+                                            struct xdg_surface *xdg) {
+  if (!xdg)
+    return NULL;
+  sync_active_to_window(h);
+  for (int i = 0; i < MAX_WL_WINDOWS; ++i)
+    if (h->windows[i].xdg == xdg)
+      return &h->windows[i];
+  return NULL;
+}
+static struct wl_window *find_window_by_toplevel(struct host *h,
+                                                 struct xdg_toplevel *tl) {
+  if (!tl)
+    return NULL;
+  sync_active_to_window(h);
+  for (int i = 0; i < MAX_WL_WINDOWS; ++i)
+    if (h->windows[i].toplevel == tl)
+      return &h->windows[i];
+  return NULL;
+}
+static struct wl_window *find_window_by_frame(struct host *h,
+                                              struct wl_callback *frame) {
+  if (!frame)
+    return NULL;
+  sync_active_to_window(h);
+  for (int i = 0; i < MAX_WL_WINDOWS; ++i)
+    if (h->windows[i].frame == frame)
+      return &h->windows[i];
+  return NULL;
+}
+static struct wl_window *alloc_window_slot(struct host *h) {
+  sync_active_to_window(h);
+  for (int i = 0; i < MAX_WL_WINDOWS; ++i)
+    if (!h->windows[i].id && !h->windows[i].surface)
+      return &h->windows[i];
+  return NULL;
+}
+static struct wl_window *any_live_window(struct host *h) {
+  sync_active_to_window(h);
+  for (int i = 0; i < MAX_WL_WINDOWS; ++i)
+    if (h->windows[i].id)
+      return &h->windows[i];
+  return NULL;
+}
 static int window_check(int token, int window, struct host **out) {
   int s = check(token, out);
   if (s)
     return s;
-  return (*out)->window && (*out)->window == window ? GPUI_OK : GPUI_STALE;
+  struct host *h = *out;
+  if (window <= 0)
+    return GPUI_STALE;
+  struct wl_window *w = find_window_by_id(h, window);
+  if (w) {
+    select_window(h, w);
+    return GPUI_OK;
+  }
+  return h->window && h->window == window ? GPUI_OK : GPUI_STALE;
 }
 static void cancel_key_repeat(struct host *h) {
   memset(&h->repeat, 0, sizeof(h->repeat));
@@ -981,6 +1564,21 @@ static void output_mode(void *d, struct wl_output *o, uint32_t f, int32_t w,
     output->pending.mode_refresh = r;
   }
 }
+static void update_scale_all(struct host *h) {
+  struct wl_window *prev = h->active_win;
+  int found = 0;
+  for (int i = 0; i < MAX_WL_WINDOWS; ++i) {
+    if (h->windows[i].id) {
+      found = 1;
+      select_window(h, &h->windows[i]);
+      update_scale(h);
+    }
+  }
+  if (found)
+    select_window(h, prev);
+  else
+    update_scale(h);
+}
 static void output_done(void *d, struct wl_output *o) {
   struct host *h = d;
   struct output *output = find_output(h, o);
@@ -988,7 +1586,7 @@ static void output_done(void *d, struct wl_output *o) {
     return;
   output->committed = output->pending;
   output->ready = 1;
-  update_scale(h);
+  update_scale_all(h);
 }
 static void output_scale(void *d, struct wl_output *o, int32_t scale) {
   struct host *h = d;
@@ -1002,20 +1600,30 @@ static const struct wl_output_listener output_listener = {
     .done = output_done,
     .scale = output_scale};
 static void surface_enter(void *d, struct wl_surface *s, struct wl_output *o) {
-  UNUSED(s);
   struct host *h = d;
+  struct wl_window *w = find_window_by_surface(h, s);
+  struct wl_window *prev = h->active_win;
+  if (w)
+    select_window(h, w);
   for (int i = 0; i < OUTPUT_CAPACITY; ++i)
     if (h->outputs[i].proxy == o)
       h->outputs[i].entered = 1;
   update_scale(h);
+  if (w)
+    select_window(h, prev);
 }
 static void surface_leave(void *d, struct wl_surface *s, struct wl_output *o) {
-  UNUSED(s);
   struct host *h = d;
+  struct wl_window *w = find_window_by_surface(h, s);
+  struct wl_window *prev = h->active_win;
+  if (w)
+    select_window(h, w);
   for (int i = 0; i < OUTPUT_CAPACITY; ++i)
     if (h->outputs[i].proxy == o)
       h->outputs[i].entered = 0;
   update_scale(h);
+  if (w)
+    select_window(h, prev);
 }
 static const struct wl_surface_listener surface_listener = {
     .enter = surface_enter, .leave = surface_leave};
@@ -1026,6 +1634,10 @@ static void ping(void *d, struct xdg_wm_base *s, uint32_t serial) {
 static const struct xdg_wm_base_listener shell_listener = {.ping = ping};
 static void configured(void *d, struct xdg_surface *s, uint32_t serial) {
   struct host *h = d;
+  struct wl_window *w = find_window_by_xdg(h, s);
+  struct wl_window *prev = h->active_win;
+  if (w)
+    select_window(h, w);
   xdg_surface_ack_configure(s, serial);
   if (h->pending_width > 0)
     h->width = h->pending_width;
@@ -1035,43 +1647,73 @@ static void configured(void *d, struct xdg_surface *s, uint32_t serial) {
   h->configured = 1;
   apply_size(h);
   event(h, 1, 0, 0, 0);
+  if (w)
+    select_window(h, prev);
 }
 static const struct xdg_surface_listener xdg_listener = {.configure =
                                                              configured};
 static void toplevel_configure(void *d, struct xdg_toplevel *t, int32_t w,
                                int32_t hh, struct wl_array *states) {
-  UNUSED(t);
   UNUSED(states);
   struct host *h = d;
+  struct wl_window *win = find_window_by_toplevel(h, t);
+  if (win) {
+    win->pending_width = w;
+    win->pending_height = hh;
+    if (win == h->active_win) {
+      h->pending_width = w;
+      h->pending_height = hh;
+    }
+    return;
+  }
   h->pending_width = w;
   h->pending_height = hh;
 }
 static void toplevel_close(void *d, struct xdg_toplevel *t) {
-  UNUSED(t);
-  cancel_key_repeat(d);
-  ime_invalidate(d, 1, 1);
-  event(d, 3, 0, 0, 0);
+  struct host *h = d;
+  struct wl_window *w = find_window_by_toplevel(h, t);
+  struct wl_window *prev = h->active_win;
+  if (w)
+    select_window(h, w);
+  cancel_key_repeat(h);
+  ime_invalidate(h, 1, 1);
+  event(h, 3, 0, 0, 0);
+  if (w)
+    select_window(h, prev);
 }
 static const struct xdg_toplevel_listener toplevel_listener = {
     .configure = toplevel_configure, .close = toplevel_close};
 static void frame_done(void *d, struct wl_callback *c, uint32_t time) {
   UNUSED(time);
   struct host *h = d;
+  struct wl_window *w = find_window_by_frame(h, c);
+  struct wl_window *prev = h->active_win;
+  if (w)
+    select_window(h, w);
   wl_callback_destroy(c);
   h->frame = NULL;
   event(h, 5, 0, 0, 0);
+  if (w)
+    select_window(h, prev);
 }
 static const struct wl_callback_listener frame_listener = {.done = frame_done};
 static void pointer_enter(void *d, struct wl_pointer *p, uint32_t serial,
                           struct wl_surface *s, wl_fixed_t x, wl_fixed_t y) {
-  UNUSED(serial);
   struct host *h = d;
   if (p != h->pointer)
     return;
   invalidate_input_serial(h, INPUT_SERIAL_POINTER);
   h->pointer_serial = serial;
   h->pointer_inside = 1;
-  h->pointer_focus_current = h->surface && s == h->surface;
+  struct wl_window *w = find_window_by_surface(h, s);
+  if (w) {
+    select_window(h, w);
+    h->pointer_focus_window = w->id;
+    h->pointer_focus_current = 1;
+  } else {
+    h->pointer_focus_window = 0;
+    h->pointer_focus_current = h->surface && s == h->surface;
+  }
   h->px = wl_fixed_to_double(x);
   h->py = wl_fixed_to_double(y);
   if (h->cursor_surface)
@@ -1086,6 +1728,7 @@ static void pointer_leave(void *d, struct wl_pointer *p, uint32_t serial,
     return;
   h->pointer_inside = 0;
   h->pointer_focus_current = 0;
+  h->pointer_focus_window = 0;
   h->pointer_serial = serial;
   invalidate_input_serial(h, INPUT_SERIAL_POINTER);
 }
@@ -1095,6 +1738,9 @@ static void pointer_motion(void *d, struct wl_pointer *p, uint32_t time,
   struct host *h = d;
   if (p != h->pointer)
     return;
+  struct wl_window *w = find_window_by_id(h, h->pointer_focus_window);
+  if (w)
+    select_window(h, w);
   h->px = wl_fixed_to_double(x);
   h->py = wl_fixed_to_double(y);
   event(h, 7, 0, h->px, h->py);
@@ -1105,6 +1751,9 @@ static void pointer_button(void *d, struct wl_pointer *p, uint32_t serial,
   struct host *h = d;
   if (p != h->pointer)
     return;
+  struct wl_window *w = find_window_by_id(h, h->pointer_focus_window);
+  if (w)
+    select_window(h, w);
   if (state == WL_POINTER_BUTTON_STATE_PRESSED)
     remember_input_serial(h, serial, INPUT_SERIAL_POINTER);
   if (button >= 0x110 && button <= 0x114)
@@ -1116,6 +1765,9 @@ static void pointer_axis(void *d, struct wl_pointer *p, uint32_t time,
   struct host *h = d;
   if (p != h->pointer)
     return;
+  struct wl_window *w = find_window_by_id(h, h->pointer_focus_window);
+  if (w)
+    select_window(h, w);
   int slot = (h->read + h->count) % QUEUE_CAPACITY;
   int prior = h->count;
   event(h, 10, axis, h->px, h->py);
@@ -1180,7 +1832,15 @@ static void keyboard_enter(void *d, struct wl_keyboard *k, uint32_t serial,
     return;
   reset_direct_text(h, 1, 0);
   invalidate_input_serial(h, INPUT_SERIAL_KEYBOARD);
-  h->keyboard_focus_current = h->surface && s == h->surface;
+  struct wl_window *w = find_window_by_surface(h, s);
+  if (w) {
+    select_window(h, w);
+    h->keyboard_focus_window = w->id;
+    h->keyboard_focus_current = 1;
+  } else {
+    h->keyboard_focus_window = 0;
+    h->keyboard_focus_current = h->surface && s == h->surface;
+  }
   event(h, 6, 1, 0, 0);
   if (h->keyboard_focus_current && h->ime.composition_enabled && !h->ime.requested)
     (void)gpui_text_composition_mode(h->token, h->window, 1);
@@ -1188,15 +1848,20 @@ static void keyboard_enter(void *d, struct wl_keyboard *k, uint32_t serial,
 static void keyboard_leave(void *d, struct wl_keyboard *k, uint32_t serial,
                            struct wl_surface *s) {
   UNUSED(serial);
-  UNUSED(s);
   struct host *h = d;
   if (k != h->keyboard)
     return;
+  struct wl_window *w = find_window_by_surface(h, s);
+  if (!w)
+    w = find_window_by_id(h, h->keyboard_focus_window);
+  if (w)
+    select_window(h, w);
   ime_invalidate(h, 1, 1);
   h->ime.composition_direct_pending = 0;
   reset_direct_text(h, 1, 0);
   h->modifiers = 0;
   h->keyboard_focus_current = 0;
+  h->keyboard_focus_window = 0;
   invalidate_input_serial(h, INPUT_SERIAL_KEYBOARD);
   event(h, 6, 0, 0, 0);
 }
@@ -1206,6 +1871,9 @@ static void keyboard_key(void *d, struct wl_keyboard *k, uint32_t serial,
   struct host *h = d;
   if (k != h->keyboard)
     return;
+  struct wl_window *w = find_window_by_id(h, h->keyboard_focus_window);
+  if (w)
+    select_window(h, w);
   if (state == WL_KEYBOARD_KEY_STATE_PRESSED)
     remember_input_serial(h, serial, INPUT_SERIAL_KEYBOARD);
   if (!h->keys)
@@ -1394,17 +2062,40 @@ static void global_remove(void *d, struct wl_registry *r, uint32_t name) {
     h->pointer_inside = 0;
     h->pointer_focus_current = 0;
     h->keyboard_focus_current = 0;
+    h->pointer_focus_window = 0;
+    h->keyboard_focus_window = 0;
   }
   for (int i = 0; i < OUTPUT_CAPACITY; ++i)
     if (h->outputs[i].name == name) {
       wl_output_destroy(h->outputs[i].proxy);
       reset_output(&h->outputs[i]);
     }
-  update_scale(h);
+  update_scale_all(h);
 }
 static const struct wl_registry_listener registry_listener = {
     .global = global, .global_remove = global_remove};
+static void release_window_gpu_slot(struct host *h, struct wl_window *w) {
+  if (h->egl != EGL_NO_DISPLAY && w->egl_surface != EGL_NO_SURFACE) {
+    if (eglGetCurrentSurface(EGL_DRAW) == w->egl_surface ||
+        eglGetCurrentSurface(EGL_READ) == w->egl_surface)
+      eglMakeCurrent(h->egl, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    eglDestroySurface(h->egl, w->egl_surface);
+  }
+  if (w->egl_window)
+    wl_egl_window_destroy(w->egl_window);
+  w->egl_window = NULL;
+  w->egl_surface = EGL_NO_SURFACE;
+  if (h->active_win == w) {
+    h->egl_window = NULL;
+    h->egl_surface = EGL_NO_SURFACE;
+  }
+}
 static void release_window_gpu(struct host *h) {
+  if (h->active_win) {
+    sync_active_to_window(h);
+    release_window_gpu_slot(h, h->active_win);
+    return;
+  }
   if (h->egl != EGL_NO_DISPLAY)
     eglMakeCurrent(h->egl, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
   if (h->egl != EGL_NO_DISPLAY && h->egl_surface != EGL_NO_SURFACE)
@@ -1415,7 +2106,18 @@ static void release_window_gpu(struct host *h) {
   h->egl_surface = EGL_NO_SURFACE;
 }
 static void release_renderer(struct host *h, int terminate_display) {
-  release_window_gpu(h);
+  sync_active_to_window(h);
+  if (h->egl != EGL_NO_DISPLAY)
+    eglMakeCurrent(h->egl, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+  int released_slot = 0;
+  for (int i = 0; i < MAX_WL_WINDOWS; ++i) {
+    if (h->windows[i].egl_surface != EGL_NO_SURFACE || h->windows[i].egl_window) {
+      release_window_gpu_slot(h, &h->windows[i]);
+      released_slot = 1;
+    }
+  }
+  if (!released_slot)
+    release_window_gpu(h);
   if (h->egl != EGL_NO_DISPLAY && h->context != EGL_NO_CONTEXT)
     eglDestroyContext(h->egl, h->context);
   h->context = EGL_NO_CONTEXT;
@@ -1438,7 +2140,64 @@ static void release_renderer(struct host *h, int terminate_display) {
 /* Renderer recovery resets context/surface state but keeps the EGLDisplay tied
  * to the externally owned wl_display alive for the host lifetime. */
 static void release_gpu(struct host *h) { release_renderer(h, 0); }
+static void release_window_slot(struct host *h, struct wl_window *w) {
+  int win_id = w->id;
+  if (h->active_win == w)
+    sync_active_to_window(h);
+  if (win_id && h->keyboard_focus_window == win_id) {
+    ime_invalidate(h, 1, 1);
+    h->ime.composition_enabled = h->ime.composition_preview = 0;
+    h->ime.composition_stopping = h->ime.composition_direct_pending = 0;
+    h->ime.composition_begin_internal = 0;
+    memset(&h->ime.composition_cache, 0, sizeof(h->ime.composition_cache));
+    memset(h->ime.composition_keys, 0, sizeof(h->ime.composition_keys));
+    memset(h->ime.composition_raw_symbols, 0,
+           sizeof(h->ime.composition_raw_symbols));
+    memset(h->ime.composition_key_consumed, 0,
+           sizeof(h->ime.composition_key_consumed));
+    memset(h->ime.rect, 0, sizeof(h->ime.rect));
+    cancel_key_repeat(h);
+    if (h->state == 0)
+      reset_direct_text(h, 1, 0);
+    else {
+      h->direct_enabled = 0;
+      reset_compose(h);
+    }
+    invalidate_input_serial(h, INPUT_SERIAL_KEYBOARD);
+    h->keyboard_focus_current = 0;
+    h->keyboard_focus_window = 0;
+  }
+  if (win_id && h->pointer_focus_window == win_id) {
+    invalidate_input_serial(h, INPUT_SERIAL_POINTER);
+    h->pointer_inside = 0;
+    h->pointer_focus_current = 0;
+    h->pointer_focus_window = 0;
+  }
+  if (w->frame) {
+    wl_callback_destroy(w->frame);
+    w->frame = NULL;
+  }
+  release_window_gpu_slot(h, w);
+  if (w->toplevel)
+    xdg_toplevel_destroy(w->toplevel);
+  if (w->xdg)
+    xdg_surface_destroy(w->xdg);
+  if (w->surface)
+    wl_surface_destroy(w->surface);
+  free(w->frame_pixels);
+  free(w->title);
+  memset(w, 0, sizeof(*w));
+  w->egl_surface = EGL_NO_SURFACE;
+  if (h->active_win == w) {
+    h->active_win = NULL;
+    clear_active_window_fields(h);
+  }
+}
 static void release_window(struct host *h) {
+  if (h->active_win) {
+    release_window_slot(h, h->active_win);
+    return;
+  }
   ime_invalidate(h, 1, 1);
   /* Composition opt-in belongs to this window, never its replacement. The
    * already queued cancellation keeps the old captured window identity. */
@@ -1483,6 +2242,12 @@ static void release_window(struct host *h) {
     h->outputs[i].entered = 0;
 }
 static void release_host(struct host *h) {
+  sync_active_to_window(h);
+  for (int i = 0; i < MAX_WL_WINDOWS; ++i) {
+    if (h->windows[i].id || h->windows[i].surface || h->windows[i].title ||
+        h->windows[i].frame_pixels)
+      release_window_slot(h, &h->windows[i]);
+  }
   release_window(h);
   release_renderer(h, 1);
   for (int i = 0; i < GPUI_MAX_HOST_IMAGES; ++i) {
@@ -1641,7 +2406,10 @@ static int pump_impl(struct host *h, int timeout, int repeat_wait) {
   return h->error;
 }
 static int pump_with_repeat_wait(struct host *h, int timeout, int repeat_wait) {
+  struct wl_window *prev_win = h->active_win;
   int status = pump_impl(h, timeout, repeat_wait);
+  if (prev_win && (prev_win->id || prev_win->surface))
+    select_window(h, prev_win);
   if (status) {
     /* Native event-loop failures revoke the target for every consumer,
      * including present, clipboard and teardown/sync paths. Normal no-event
@@ -1729,7 +2497,10 @@ static int create_gpu(struct host *h) {
   if (h->egl_surface == EGL_NO_SURFACE ||
       !eglMakeCurrent(h->egl, h->egl_surface, h->egl_surface, h->context))
     return GPUI_SURFACE_LOST;
-  return create_programs(h);
+  sync_active_to_window(h);
+  if (!h->program)
+    return create_programs(h);
+  return GPUI_OK;
 }
 static int32_t start_impl(int32_t abi) {
   if (abi != GPUI_UBUNTU_ABI)
@@ -1753,6 +2524,8 @@ static int32_t start_impl(int32_t abi) {
   h->egl = EGL_NO_DISPLAY;
   h->context = EGL_NO_CONTEXT;
   h->egl_surface = EGL_NO_SURFACE;
+  for (int i = 0; i < MAX_WL_WINDOWS; ++i)
+    h->windows[i].egl_surface = EGL_NO_SURFACE;
   for (int i = 0; i < SOURCE_TRANSFER_CAPACITY; ++i)
     h->transfers[i].fd = -1;
   h->display = wl_display_connect(NULL);
@@ -1833,68 +2606,177 @@ static char *copy_title(const uint8_t *title, int length) {
   }
   return s;
 }
-int32_t gpui_create(int32_t token, int32_t w, int32_t hh, const uint8_t *title,
-                    int32_t length) {
+int32_t gpui_create_v2(int32_t token, int32_t w, int32_t hh,
+                       const uint8_t *title, int32_t length, int32_t visible) {
   struct host *h;
   int s = check(token, &h);
   if (s)
     return -s;
   if (h->state)
     return -GPUI_STOPPING;
-  if (h->window)
-    return -GPUI_BUSY;
+  if (visible != 0 && visible != 1)
+    return -GPUI_INVALID;
   if (!valid_size(w, hh, 1) || next_window == INT_MAX)
     return -GPUI_INVALID;
   if (!title_valid(title, length))
     return -GPUI_INVALID;
+  struct wl_window *slot = alloc_window_slot(h);
+  if (!slot)
+    return -GPUI_RESOURCE;
   char *text = copy_title(title, length);
   if (!text)
     return -GPUI_RESOURCE;
-  h->width = w;
-  h->height = hh;
-  h->scale = 1;
-  h->seq = 0;
+  memset(slot, 0, sizeof(*slot));
+  slot->egl_surface = EGL_NO_SURFACE;
+  slot->width = w;
+  slot->height = hh;
+  slot->scale = 1;
+  slot->visible = visible;
+  slot->title = text;
+  select_window(h, slot);
   h->surface = wl_compositor_create_surface(h->compositor);
   if (!h->surface) {
-    free(text);
+    release_window_slot(h, slot);
+    select_window(h, any_live_window(h));
     return -GPUI_RESOURCE;
   }
   wl_surface_add_listener(h->surface, &surface_listener, h);
-  h->xdg = xdg_wm_base_get_xdg_surface(h->shell, h->surface);
-  h->toplevel = h->xdg ? xdg_surface_get_toplevel(h->xdg) : NULL;
-  if (!h->toplevel) {
-    free(text);
-    release_window(h);
-    return -GPUI_RESOURCE;
+  if (visible) {
+    h->xdg = xdg_wm_base_get_xdg_surface(h->shell, h->surface);
+    h->toplevel = h->xdg ? xdg_surface_get_toplevel(h->xdg) : NULL;
+    if (!h->toplevel) {
+      release_window_slot(h, slot);
+      select_window(h, any_live_window(h));
+      return -GPUI_RESOURCE;
+    }
+    xdg_surface_add_listener(h->xdg, &xdg_listener, h);
+    xdg_toplevel_add_listener(h->toplevel, &toplevel_listener, h);
+    xdg_toplevel_set_title(h->toplevel, slot->title);
+    xdg_toplevel_set_app_id(h->toplevel, "gpui.mbt");
+    sync_active_to_window(h);
+    wl_surface_commit(h->surface);
+    s = bounded_sync(h);
+    for (int i = 0; i < 30 && !h->configured && !s; ++i)
+      s = pump(h, 100);
+    if (!s && !h->configured)
+      s = GPUI_NATIVE;
+  } else {
+    h->configured = 1;
+    sync_active_to_window(h);
   }
-  xdg_surface_add_listener(h->xdg, &xdg_listener, h);
-  xdg_toplevel_add_listener(h->toplevel, &toplevel_listener, h);
-  xdg_toplevel_set_title(h->toplevel, text);
-  free(text);
-  xdg_toplevel_set_app_id(h->toplevel, "gpui.mbt");
-  wl_surface_commit(h->surface);
-  s = bounded_sync(h);
-  for (int i = 0; i < 30 && !h->configured && !s; ++i)
-    s = pump(h, 100);
-  if (!s && !h->configured)
-    s = GPUI_NATIVE;
   if (!s)
     s = create_gpu(h);
   if (s) {
-    release_window(h);
+    release_window_slot(h, slot);
+    select_window(h, any_live_window(h));
     return -s;
   }
   h->window = next_window++;
+  sync_active_to_window(h);
   event(h, 1, 0, 0, 0);
   return h->window;
+}
+int32_t gpui_create(int32_t token, int32_t w, int32_t hh, const uint8_t *title,
+                    int32_t length) {
+  return gpui_create_v2(token, w, hh, title, length, 1);
+}
+int32_t gpui_set_visible(int32_t token, int32_t window, int32_t visible) {
+  struct host *h;
+  int s = window_check(token, window, &h);
+  if (s)
+    return s;
+  if (h->state)
+    return GPUI_STOPPING;
+  if (visible != 0 && visible != 1)
+    return GPUI_INVALID;
+  struct wl_window *w = h->active_win;
+  if (!w)
+    return GPUI_STALE;
+  if (w->visible == visible)
+    return GPUI_OK;
+  if (visible) {
+    h->xdg = xdg_wm_base_get_xdg_surface(h->shell, h->surface);
+    h->toplevel = h->xdg ? xdg_surface_get_toplevel(h->xdg) : NULL;
+    if (!h->toplevel) {
+      if (h->xdg) {
+        xdg_surface_destroy(h->xdg);
+        h->xdg = NULL;
+      }
+      sync_active_to_window(h);
+      return GPUI_RESOURCE;
+    }
+    h->configured = 0;
+    xdg_surface_add_listener(h->xdg, &xdg_listener, h);
+    xdg_toplevel_add_listener(h->toplevel, &toplevel_listener, h);
+    xdg_toplevel_set_title(h->toplevel, w->title ? w->title : "");
+    xdg_toplevel_set_app_id(h->toplevel, "gpui.mbt");
+    sync_active_to_window(h);
+    wl_surface_commit(h->surface);
+    s = bounded_sync(h);
+    for (int i = 0; i < 30 && !h->configured && !s; ++i)
+      s = pump(h, 100);
+    if (!s && !h->configured)
+      s = GPUI_NATIVE;
+    if (s) {
+      if (h->toplevel)
+        xdg_toplevel_destroy(h->toplevel);
+      if (h->xdg)
+        xdg_surface_destroy(h->xdg);
+      h->toplevel = NULL;
+      h->xdg = NULL;
+      h->configured = 1;
+      sync_active_to_window(h);
+      return s;
+    }
+    w->visible = 1;
+    sync_active_to_window(h);
+    event(h, 14, 1, 0, 0);
+    return h->error;
+  } else {
+    s = settle_frame(h);
+    if (s)
+      return s;
+    if (h->keyboard_focus_window == window) {
+      ime_invalidate(h, 1, 1);
+      cancel_key_repeat(h);
+      h->keyboard_focus_window = 0;
+      h->keyboard_focus_current = 0;
+      invalidate_input_serial(h, INPUT_SERIAL_KEYBOARD);
+    }
+    if (h->pointer_focus_window == window) {
+      h->pointer_focus_window = 0;
+      h->pointer_focus_current = 0;
+      h->pointer_inside = 0;
+      invalidate_input_serial(h, INPUT_SERIAL_POINTER);
+    }
+    if (h->toplevel) {
+      xdg_toplevel_destroy(h->toplevel);
+      h->toplevel = NULL;
+    }
+    if (h->xdg) {
+      xdg_surface_destroy(h->xdg);
+      h->xdg = NULL;
+    }
+    if (h->surface) {
+      wl_surface_attach(h->surface, NULL, 0, 0);
+      wl_surface_commit(h->surface);
+    }
+    w->visible = 0;
+    h->configured = 1;
+    sync_active_to_window(h);
+    event(h, 14, 0, 0, 0);
+    return h->error;
+  }
 }
 int32_t gpui_close(int32_t token, int32_t window) {
   struct host *h;
   int s = window_check(token, window, &h);
   if (s)
     return s;
-  ime_invalidate(h, 1, 1);
-  cancel_key_repeat(h);
+  if (!h->keyboard_focus_window || h->keyboard_focus_window == window) {
+    ime_invalidate(h, 1, 1);
+    cancel_key_repeat(h);
+  }
   event(h, 3, 0, 0, 0);
   return h->error;
 }
@@ -1903,10 +2785,18 @@ int32_t gpui_destroy(int32_t token, int32_t window) {
   int s = check(token, &h);
   if (s)
     return s;
-  if (window > 0 && window < next_window && h->window != window)
-    return GPUI_OK;
-  if (!window || h->window != window)
-    return GPUI_STALE;
+  struct wl_window *w = find_window_by_id(h, window);
+  if (!w) {
+    if (h->window && h->window == window) {
+      /* Legacy direct-field fixture path */
+    } else if (window > 0 && window < next_window) {
+      return GPUI_OK;
+    } else {
+      return GPUI_STALE;
+    }
+  } else {
+    select_window(h, w);
+  }
   /* Do not tear EGL/surface resources out from under a submitted buffer. The
    * callback is compositor readiness, not presentation timing, but it gives the
    * first native slice a bounded ownership handoff before native teardown. */
@@ -1933,9 +2823,15 @@ int32_t gpui_destroy(int32_t token, int32_t window) {
     }
   }
   h->count = kept;
-  ime_invalidate(h, 1, 1);
+  if (!w || h->keyboard_focus_window == window)
+    ime_invalidate(h, 1, 1);
   event(h, 4, 0, 0, 0);
-  release_window(h);
+  if (w) {
+    release_window_slot(h, w);
+    select_window(h, any_live_window(h));
+  } else {
+    release_window(h);
+  }
   return h->error;
 }
 int32_t gpui_title(int32_t token, int32_t window, const uint8_t *title,
@@ -1949,7 +2845,15 @@ int32_t gpui_title(int32_t token, int32_t window, const uint8_t *title,
   char *text = copy_title(title, length);
   if (!text)
     return GPUI_RESOURCE;
-  xdg_toplevel_set_title(h->toplevel, text);
+  if (h->active_win) {
+    free(h->active_win->title);
+    h->active_win->title = text;
+    if (h->toplevel)
+      xdg_toplevel_set_title(h->toplevel, text);
+    return GPUI_OK;
+  }
+  if (h->toplevel)
+    xdg_toplevel_set_title(h->toplevel, text);
   free(text);
   return GPUI_OK;
 }
@@ -1963,7 +2867,9 @@ int32_t gpui_size(int32_t token, int32_t window, int32_t w, int32_t hh) {
   h->width = w;
   h->height = hh;
   apply_size(h);
-  xdg_surface_set_window_geometry(h->xdg, 0, 0, w, hh);
+  if (h->xdg)
+    xdg_surface_set_window_geometry(h->xdg, 0, 0, w, hh);
+  sync_active_to_window(h);
   event(h, 1, 0, 0, 0);
   return GPUI_OK;
 }
@@ -2137,11 +3043,9 @@ int32_t gpui_next_v2(int32_t abi, int32_t token, double *out,
 int32_t gpui_direct_keyboard_text_mode(int32_t token, int32_t window,
                                       int32_t enabled) {
   struct host *h;
-  int status = check(token, &h);
+  int status = window_check(token, window, &h);
   if (status)
     return status;
-  if (!h->window || window != h->window)
-    return GPUI_STALE;
   if (enabled != 0 && enabled != 1)
     return GPUI_INVALID;
   if (h->direct_exhausted || (h->ime.exhausted && h->ime.ever_enabled))
@@ -2178,11 +3082,9 @@ int32_t gpui_direct_keyboard_text_mode(int32_t token, int32_t window,
 }
 int32_t gpui_direct_keyboard_text_epoch(int32_t token, int32_t window) {
   struct host *h;
-  int status = check(token, &h);
+  int status = window_check(token, window, &h);
   if (status)
     return -status;
-  if (!h->window || window != h->window)
-    return -GPUI_STALE;
   if (h->direct_exhausted)
     return -GPUI_RESOURCE;
   if (h->state != 0)
@@ -2197,6 +3099,11 @@ int32_t gpui_direct_keyboard_text_active(int32_t token) {
   return status ? -status : h->state == 0 && h->direct_enabled;
 }
 static int submit_frame(struct host *h) {
+  if (h->active_win && !h->active_win->visible) {
+    glFinish();
+    event(h, 5, 0, 0, 0);
+    return GPUI_OK;
+  }
   h->frame = wl_surface_frame(h->surface);
   wl_callback_add_listener(h->frame, &frame_listener, h);
   if (!eglSwapBuffers(h->egl, h->egl_surface)) {
@@ -2205,6 +3112,7 @@ static int submit_frame(struct host *h) {
     return eglGetError() == EGL_CONTEXT_LOST ? GPUI_DEVICE_LOST
                                              : GPUI_SURFACE_LOST;
   }
+  sync_active_to_window(h);
   return GPUI_OK;
 }
 #define GPUI_RENDER_EXPORT(name) gpui_##name
@@ -2217,15 +3125,43 @@ int32_t gpui_recover(int32_t token, int32_t window) {
     return s;
   if (h->state)
     return GPUI_STOPPING;
+  struct wl_window *target = h->active_win;
+  sync_active_to_window(h);
+  for (int i = 0; i < MAX_WL_WINDOWS; ++i) {
+    if (h->windows[i].frame) {
+      wl_callback_destroy(h->windows[i].frame);
+      h->windows[i].frame = NULL;
+    }
+  }
   if (h->frame) {
-    wl_callback_destroy(h->frame);
+    if (!target)
+      wl_callback_destroy(h->frame);
     h->frame = NULL;
   }
   release_gpu(h);
-  s = create_gpu(h);
-  if (s)
-    release_gpu(h);
-  return s;
+  int recovered_any = 0;
+  for (int i = 0; i < MAX_WL_WINDOWS; ++i) {
+    if (h->windows[i].id) {
+      recovered_any = 1;
+      select_window(h, &h->windows[i]);
+      s = create_gpu(h);
+      if (s) {
+        release_gpu(h);
+        if (target)
+          select_window(h, target);
+        return s;
+      }
+    }
+  }
+  if (!recovered_any) {
+    s = create_gpu(h);
+    if (s)
+      release_gpu(h);
+    return s;
+  }
+  if (target)
+    select_window(h, target);
+  return GPUI_OK;
 }
 int32_t gpui_capability(int32_t token, int32_t capability) {
   struct host *h;
@@ -2417,3 +3353,4 @@ int32_t gpui_set_cursor(int32_t token, int32_t cursor) {
     return GPUI_INVALID;
   return apply_cursor(h, cursor);
 }
+#endif
