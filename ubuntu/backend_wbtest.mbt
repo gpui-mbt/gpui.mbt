@@ -704,9 +704,17 @@ test "Wayland E2E multi-window isolation and visibility API" {
     let mid2 = (c2h / 2 * c2w + c2w / 2) * 4
     assert_true(px1[mid1].to_int() > 200 && px1[mid1 + 2].to_int() < 50)
     assert_true(px2[mid2 + 2].to_int() > 200 && px2[mid2].to_int() < 50)
-    // Destroy w1 and verify w2 continues rendering cleanly
+    // Destroy w1 and wait for w2's captured frame callback before next present
     require_ok(host.destroy_window(w1))
-    ignore(require_ok(host.dispatch(0)))
+    let mut w2_ready = false
+    for _i = 0; _i < 40 && !w2_ready; _i = _i + 1 {
+      for ev in require_ok(host.dispatch(100)) {
+        if ev.window() == w2 && ev.kind() is @platform.FrameCompleted {
+          w2_ready = true
+        }
+      }
+    }
+    assert_true(w2_ready)
     let (m2w2, m2h2, m2s2) = require_ok(host.window_metrics(w2))
     require_ok(host.present(w2, solid_snapshot(m2w2, m2h2, m2s2, 0, 255, 0)))
     let mut w2_done = false
