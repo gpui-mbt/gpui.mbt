@@ -6,6 +6,8 @@ import {
   "moonbitlang/core/encoding/utf8",
 }
 
+pkgtype(kind: "library")
+
 supported_targets = "native"
 
 options(
