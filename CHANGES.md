@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- Declare `pkgtype(kind: "library")` explicitly in the five native link-configured packages (`headless_egl`, `platform/linux_text`, `platform/macos_text`, `ubuntu`, `x11`). MoonBit now reports `E0027` (`deprecated_syntax`) for a `link:` configuration without an explicit package kind and warns that the old form may be removed in a later compiler release; the manifests are accepted by both the pinned CI toolchain (`1.0.0-rc1+3c0520448`, `moon 0.1.20261126`) and the current `moon 0.1.20261218` (`moonc 1.0.0-rc3`), and `moon check --target js --deny-warn` no longer reports `E0027` for these packages.
+
 ## 0.11.0 - 2026-12-30
 
 ### Added
